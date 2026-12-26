@@ -1,0 +1,23 @@
+{
+  "name": "Material 3 Expressive Dark",
+  "l10n": {
+    "zh": "Material 3 深色"
+  },
+  "id": "theme-m3-dark",
+  "type": "dark",
+  "colors": {
+    "toolbar-header-document": "#0E4191",
+    "toolbar-header-spreadsheet": "#00522A",
+    "toolbar-header-presentation": "#8D2407",
+    "toolbar-header-pdf": "#690005",
+    "background-normal": "#181B23",
+    "background-toolbar": "#1E222D",
+    "background-toolbar-header": "#141720",
+    "canvas-background": "#12151D",
+    "border-regular-control": "rgba(180, 188, 210, 0.22)",
+    "border-divider": "rgba(180, 188, 210, 0.16)",
+    "highlight-button-hover": "#2A3142",
+    "highlight-button-pressed": "#1A4093",
+    "text-normal": "#E7E9F2"
+  }
+}

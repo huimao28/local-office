@@ -1,0 +1,23 @@
+{
+  "name": "Material 3 Expressive Light",
+  "l10n": {
+    "zh": "Material 3 浅色"
+  },
+  "id": "theme-m3-light",
+  "type": "light",
+  "colors": {
+    "toolbar-header-document": "#185ABD",
+    "toolbar-header-spreadsheet": "#107C41",
+    "toolbar-header-presentation": "#C43E1C",
+    "toolbar-header-pdf": "#B3261E",
+    "background-normal": "#FFFFFF",
+    "background-toolbar": "#F4F7FC",
+    "background-toolbar-header": "#E8EEF8",
+    "canvas-background": "#E6EDF7",
+    "border-regular-control": "rgba(117, 119, 133, 0.28)",
+    "border-divider": "rgba(117, 119, 133, 0.22)",
+    "highlight-button-hover": "#DCE6F8",
+    "highlight-button-pressed": "#D6E4FF",
+    "text-normal": "#1A1C22"
+  }
+}

@@ -1,0 +1,7 @@
+# Optional Caddy reverse proxy with automatic HTTPS for your own domain:
+# Replace office.example.com with your domain and point it to this server.
+
+office.example.com {
+    encode zstd gzip
+    reverse_proxy local-office:80
+}

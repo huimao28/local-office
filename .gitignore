@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Local ONLYOFFICE & x2t-wasm runtime assets (fetched via scripts/fetch-runtime-assets.sh or Docker)
+public/vendor/onlyoffice/
+public/vendor/x2t/
+public/vendor/fonts/
+
+# Environment & OS
+.env
+.env.local
+.DS_Store
+Thumbs.db

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3559B8"/>
+      <stop offset="55%" stop-color="#185ABD"/>
+      <stop offset="100%" stop-color="#0D3B8E"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="136" fill="url(#g)"/>
+  <rect x="96" y="108" width="144" height="144" rx="44" fill="#D6E4FF"/>
+  <rect x="272" y="108" width="144" height="144" rx="72" fill="#C9F2DA"/>
+  <rect x="96" y="276" width="320" height="128" rx="44" fill="#FFDAD1"/>
+  <text x="168" y="200" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="84" fill="#185ABD">W</text>
+  <text x="344" y="200" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="84" fill="#107C41">X</text>
+  <text x="256" y="362" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="68" fill="#C43E1C">LocalOffice</text>
+</svg>

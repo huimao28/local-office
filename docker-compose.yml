@@ -1,0 +1,12 @@
+services:
+  local-office:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        DS_VERSION: "9.3.1"
+        X2T_RELEASE: "v9.3.2%2B4"
+    container_name: local-office
+    restart: unless-stopped
+    ports:
+      - "8080:80"

@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+:root {
+  --spring-spatial: cubic-bezier(0.34, 1.48, 0.64, 1);
+  --spring-effects: cubic-bezier(0.2, 0, 0, 1);
+
+  --md-primary: #3559b8;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #dae2ff;
+  --md-on-primary-container: #001849;
+  --md-secondary-container: #dbe2f9;
+  --md-on-secondary-container: #141b2c;
+  --md-surface: #f7f8fc;
+  --md-surface-container-lowest: #ffffff;
+  --md-surface-container-low: #f0f3fa;
+  --md-surface-container: #e8ecf6;
+  --md-surface-container-high: #e0e5f2;
+  --md-surface-container-highest: #d7ddee;
+  --md-on-surface: #1a1c22;
+  --md-on-surface-variant: #484c5b;
+  --md-outline: #757785;
+  --md-outline-variant: #c5c6d4;
+  --canvas-bg: #e8edf7;
+  --paper-bg: #ffffff;
+  --paper-text: #1d1f24;
+
+  --brand-word: #185abd;
+  --brand-word-soft: #d6e4ff;
+  --brand-excel: #107c41;
+  --brand-excel-soft: #c9f2da;
+  --brand-ppt: #c43e1c;
+  --brand-ppt-soft: #ffdad1;
+  --brand-pdf: #b3261e;
+  --brand-pdf-soft: #ffdad6;
+}
+
+[data-theme="dark"] {
+  --brand-word-soft: #143673;
+  --brand-excel-soft: #0d4726;
+  --brand-ppt-soft: #6d1d09;
+  --brand-pdf-soft: #690005;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  background-color: var(--md-surface);
+  color: var(--md-on-surface);
+  font-family:
+    "Google Sans Flex",
+    "Google Sans",
+    "Inter",
+    "PingFang SC",
+    "Microsoft YaHei",
+    "Noto Sans SC",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition:
+    background-color 240ms var(--spring-effects),
+    color 180ms var(--spring-effects);
+}
+
+.m3-spring {
+  transition-timing-function: var(--spring-spatial);
+}
+
+.m3-effects {
+  transition-timing-function: var(--spring-effects);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Expressive shape tokens */
+.shape-squircle {
+  border-radius: 16px;
+}
+.shape-pill-tile {
+  border-radius: 24px 10px 24px 10px;
+}
+.shape-arch {
+  border-radius: 24px 24px 10px 10px;
+}
+
+/* Connected M3 Button Group */
+.m3-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--md-surface-container-low);
+}
+.m3-btn-group > button {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 200ms var(--spring-spatial);
+}
+.m3-btn-group > button:first-child {
+  border-radius: 14px 6px 6px 14px;
+}
+.m3-btn-group > button:last-child {
+  border-radius: 6px 14px 14px 6px;
+}
+.m3-btn-group > button:hover {
+  background: var(--md-surface-container-high);
+}
+.m3-btn-group > button:active {
+  transform: scale(0.92);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
