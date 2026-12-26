@@ -39,9 +39,12 @@ jobs:
           corepack prepare pnpm@10 --activate
 
       - name: Build LocalOffice PWA frontend
+        env:
+          VITE_ICP_RECORD: ${{ vars.VITE_ICP_RECORD }}
         run: |
           pnpm install
           pnpm typecheck
+          pnpm test
           pnpm build
           # Pre-compress static JS/CSS for Nginx gzip_static
           find dist -type f \( -name "*.js" -o -name "*.css" -o -name "*.svg" -o -name "*.json" \) -exec gzip -k -9 {} \;

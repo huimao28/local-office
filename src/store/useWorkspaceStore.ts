@@ -23,6 +23,7 @@ import {
 } from '@/services/storage';
 import { inspectLocalFonts } from '@/services/localFonts';
 import { probeRuntimeAssets } from '@/engine/onlyofficeRuntime';
+import { createBlankOfficeBuffer } from '@/engine/blankOoxml';
 
 const HOME_TAB: OpenDocumentTab = {
   id: 'home',
@@ -66,6 +67,8 @@ const DEMO_TABS: OpenDocumentTab[] = [
   },
 ];
 
+type LiveSaveTrigger = (forceSaveAs: boolean) => boolean;
+
 interface WorkspaceState {
   themeMode: ThemeMode;
   activeTabId: string;
@@ -76,6 +79,7 @@ interface WorkspaceState {
   toastMessage: string | null;
   runtimeStatus: RuntimeAssetsStatus;
   localFonts: LocalFontSummary;
+  liveSaveTrigger: LiveSaveTrigger | null;
 
   bootstrap: () => Promise<void>;
   setThemeMode: (mode: ThemeMode) => void;
@@ -87,6 +91,13 @@ interface WorkspaceState {
   openPickedFile: (picked: PickedLocalFile) => Promise<void>;
   openRecentFile: (entry: RecentLocalFile) => Promise<void>;
   markTabDirty: (id: string, dirty: boolean, latestBuffer?: ArrayBuffer) => Promise<void>;
+  registerLiveSaveTrigger: (trigger: LiveSaveTrigger | null) => void;
+  persistConvertedBytes: (
+    tabId: string,
+    bytes: ArrayBuffer,
+    extension: string,
+    forceSaveAs?: boolean,
+  ) => Promise<void>;
   saveActiveDocument: (forceSaveAs?: boolean) => Promise<void>;
   openBackstage: (section?: 'info' | 'export' | 'offline' | 'fonts') => void;
   closeBackstage: () => void;
@@ -126,6 +137,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     familyCount: 0,
     sampleFamilies: [],
   },
+  liveSaveTrigger: null,
 
   bootstrap: async () => {
     const { tabs, activeTabId, themeMode } = get();
@@ -176,6 +188,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     };
     const meta = extMap[type];
     const id = `${type}-${Date.now()}`;
+    const blankBuffer = createBlankOfficeBuffer(type);
     const newTab: OpenDocumentTab = {
       id,
       type,
@@ -183,13 +196,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       extension: meta.ext,
       closable: true,
       dirty: true,
+      fileSize: blankBuffer?.byteLength ?? 0,
       lastModified: Date.now(),
+      buffer: blankBuffer,
       draftKey: id,
     };
     const nextTabs = [...get().tabs, newTab];
     set({ tabs: nextTabs, activeTabId: id });
     syncTheme(nextTabs, id, get().themeMode);
-    get().showToast(`已创建本地 ${newTab.title}`);
+    get().showToast(`已创建标准本地 ${newTab.title}`);
   },
 
   openLocalFileViaPicker: async () => {
@@ -269,49 +284,67 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
   },
 
+  registerLiveSaveTrigger: (trigger) => set({ liveSaveTrigger: trigger }),
+
+  persistConvertedBytes: async (tabId, bytes, extension, forceSaveAs = false) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    if (!tab || tab.type === 'home') return;
+
+    const baseName = tab.title.replace(/\.[^.]+$/, '');
+    const suggestedName = `${baseName}.${extension}`;
+
+    const result = await saveLocalOfficeFile({
+      suggestedName,
+      data: bytes,
+      fileHandle: tab.fileHandle,
+      forceSaveAs,
+    });
+
+    const updatedTabs = get().tabs.map((t) =>
+      t.id === tab.id
+        ? {
+            ...t,
+            dirty: false,
+            buffer: bytes,
+            fileSize: bytes.byteLength,
+            fileHandle: result.savedHandle ?? t.fileHandle,
+            title: result.savedHandle?.name ?? suggestedName,
+            lastModified: Date.now(),
+          }
+        : t,
+    );
+    set({ tabs: updatedTabs });
+
+    if (tab.draftKey) {
+      await removeDraftFromOpfs(tab.draftKey);
+    }
+
+    const methodLabel =
+      result.method === 'in-place'
+        ? '已原地覆写保存到本地磁盘'
+        : result.method === 'save-as'
+          ? '已另存到本地磁盘'
+          : '已导出保存到本地';
+    get().showToast(`✓ ${result.savedHandle?.name ?? suggestedName} ${methodLabel}`);
+  },
+
   saveActiveDocument: async (forceSaveAs = false) => {
-    const { tabs, activeTabId } = get();
+    const { tabs, activeTabId, liveSaveTrigger } = get();
     const tab = tabs.find((t) => t.id === activeTabId);
     if (!tab || tab.type === 'home') return;
+
+    // If ONLYOFFICE live editor is mounted, trigger its internal serialization -> x2t-wasm -> persistConvertedBytes
+    if (liveSaveTrigger && liveSaveTrigger(forceSaveAs)) {
+      return;
+    }
 
     try {
       const payload =
         tab.buffer ??
-        new TextEncoder().encode(
-          `LocalOffice 本地文档占位数据 (${tab.title}) - 完整 OOXML 二进制导出需配合已构建的 ONLYOFFICE + x2t-wasm runtime。`,
-        ).buffer;
+        createBlankOfficeBuffer(tab.type) ??
+        new TextEncoder().encode(`LocalOffice (${tab.title})`).buffer;
 
-      const result = await saveLocalOfficeFile({
-        suggestedName: tab.title,
-        data: payload,
-        fileHandle: tab.fileHandle,
-        forceSaveAs,
-      });
-
-      const updatedTabs = get().tabs.map((t) =>
-        t.id === tab.id
-          ? {
-              ...t,
-              dirty: false,
-              fileHandle: result.savedHandle ?? t.fileHandle,
-              title: result.savedHandle?.name ?? t.title,
-              lastModified: Date.now(),
-            }
-          : t,
-      );
-      set({ tabs: updatedTabs });
-
-      if (tab.draftKey) {
-        await removeDraftFromOpfs(tab.draftKey);
-      }
-
-      const methodLabel =
-        result.method === 'in-place'
-          ? '已原地覆写保存到本地磁盘'
-          : result.method === 'save-as'
-            ? '已另存到本地磁盘'
-            : '已通过浏览器导出保存到本地';
-      get().showToast(`✓ ${tab.title} ${methodLabel}`);
+      await get().persistConvertedBytes(tab.id, payload, tab.extension || 'docx', forceSaveAs);
     } catch (err) {
       if ((err as DOMException)?.name === 'AbortError') return;
       get().showToast(`保存失败：${err instanceof Error ? err.message : String(err)}`);

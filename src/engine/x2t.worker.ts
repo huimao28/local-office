@@ -140,6 +140,16 @@ async function runConvert(req: X2tConvertRequest): Promise<X2tConvertResponse> {
   clearMedia(fs);
   fs.writeFile(xmlPath, xml);
   fs.writeFile(fileFrom, new Uint8Array(req.data));
+  if (req.media) {
+    for (const [relPath, buf] of Object.entries(req.media)) {
+      const normalized = relPath.startsWith('media/') ? `/working/${relPath}` : `/working/media/${relPath}`;
+      try {
+        fs.writeFile(normalized, new Uint8Array(buf));
+      } catch {
+        // ignore invalid media path
+      }
+    }
+  }
 
   try {
     const exitCode = mod.ccall('main1', 'number', ['string'], [xmlPath]);

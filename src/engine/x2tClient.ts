@@ -41,14 +41,24 @@ class X2tConverterClient {
     const worker = this.ensureWorker();
     const id = `x2t-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const copy = params.data.slice(0);
+    const transfer: Transferable[] = [copy];
+    let mediaCopy: Record<string, ArrayBuffer> | undefined;
+    if (params.media) {
+      mediaCopy = {};
+      for (const [k, buf] of Object.entries(params.media)) {
+        const cloned = buf.slice(0);
+        mediaCopy[k] = cloned;
+        transfer.push(cloned);
+      }
+    }
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       worker.postMessage(
         {
           type: 'convert',
-          payload: { ...params, id, data: copy },
+          payload: { ...params, id, data: copy, media: mediaCopy },
         },
-        [copy],
+        transfer,
       );
     });
   }

@@ -398,6 +398,26 @@ export function HomeHub() {
             ))}
           </div>
         </div>
+
+        {/* Optional MIIT ICP Filing Footer (shown automatically when VITE_ICP_RECORD is set) */}
+        {import.meta.env.VITE_ICP_RECORD && (
+          <footer
+            className="mt-6 border-t pt-4 text-center text-xs"
+            style={{
+              borderColor: 'color-mix(in srgb, var(--md-outline-variant) 45%, transparent)',
+              color: 'var(--md-on-surface-variant)',
+            }}
+          >
+            <a
+              href="https://beian.miit.gov.cn/"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:underline"
+            >
+              {import.meta.env.VITE_ICP_RECORD}
+            </a>
+          </footer>
+        )}
       </div>
 
       {/* M3 Expressive FAB Menu */}

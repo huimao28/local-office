@@ -3,6 +3,7 @@ import { TitleBar } from '@/components/TitleBar';
 import { HomeHub } from '@/components/HomeHub';
 import { EditorWorkspace } from '@/components/EditorWorkspace';
 import { BackstageModal } from '@/components/BackstageModal';
+import { DragDropOverlay } from '@/components/DragDropOverlay';
 import { ToastHost } from '@/components/ToastHost';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { registerPwaFileLaunchConsumer } from '@/services/fileSystem';
@@ -37,6 +38,7 @@ export function App() {
       <main className="flex flex-1 flex-col">
         {activeTab.type === 'home' ? <HomeHub /> : <EditorWorkspace tab={activeTab} />}
       </main>
+      <DragDropOverlay />
       <BackstageModal />
       <ToastHost />
     </div>

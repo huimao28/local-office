@@ -55,7 +55,9 @@ Chrome / Googlebook / Chromebook 要求 PWA 安装与 `File System Access API` �
 2. 设为 **Enabled**，在输入框填入你的测试地址：`http://<你的腾讯云IP>:8080`
 3. 重启浏览器后重新访问，即可**无域名直接体验完整 PWA 安装、断网离线启动与 `Ctrl+S` 原地保存**！
 
-### 后续正式绑定域名开启 HTTPS
-当你绑定好域名（如 `office.yourdomain.com`）后：
-- 可在腾讯云直接申请免费 SSL 证书并配置到 `/etc/nginx/conf.d/local-office.conf` 监听 `443 ssl http2`；
-- 或用本仓库的 [deploy/Caddyfile](Caddyfile) 挂在前面自动签发 HTTPS 证书。
+### 后续正式绑定域名开启 HTTPS（以 `huimaodocs.com` 为例）
+1. 在腾讯云 **DNSPod** 添加 `@` 和 `www` 的 `A` 记录指向你的腾讯云公网 IP；
+2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions**：
+   - **Secrets** 中新增 `DEPLOY_DOMAIN` = `huimaodocs.com`；
+   - **Variables** 中新增 `VITE_ICP_RECORD` = 你的备案号（如 `粤ICP备2026xxxxxx号-1`），网站主页底部会自动展示合规的工信部备案链接；
+3. 前往 GitHub Actions 点一次 **Run workflow**，脚本会自动配置独立 Nginx vhost 并尝试通过 Certbot 签发免费 HTTPS 证书。

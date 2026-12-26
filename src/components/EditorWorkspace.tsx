@@ -7,7 +7,9 @@ import {
   loadOnlyOfficeApiScript,
   mapToOnlyOfficeDocType,
 } from '@/engine/onlyofficeRuntime';
-import { x2tClient } from '@/engine/x2tClient';
+import { LocalDocumentServer } from '@/engine/localDocumentServer';
+import { createFetchProxy, createXHRProxy } from '@/engine/networkProxy';
+import { createBlankOfficeBuffer } from '@/engine/blankOoxml';
 
 interface Props {
   tab: OpenDocumentTab;
@@ -34,9 +36,19 @@ export function EditorWorkspace({ tab }: Props) {
   );
 }
 
+type OnlyOfficeIframeWindow = Window & {
+  XMLHttpRequest: typeof XMLHttpRequest;
+  io?: unknown;
+  Asc?: {
+    editor?: { asc_DownloadAs?: (options: unknown) => void };
+    asc_CDownloadOptions?: new (fileType: number) => unknown;
+    c_oAscFileType?: Record<string, number>;
+  };
+};
+
 /**
- * Real ONLYOFFICE Web SDK + x2t-wasm runtime host.
- * Activated automatically once ONLYOFFICE static assets and x2t.wasm are present under /vendor/.
+ * Real ONLYOFFICE 9.3 Web SDK + LocalDocumentServer + x2t-wasm runtime host.
+ * Zero DocumentServer required: intercepts Socket.IO, XHR, and Fetch inside the editor iframe.
  */
 function OnlyOfficeRealHost({
   tab,
@@ -46,13 +58,17 @@ function OnlyOfficeRealHost({
   themeMode: 'light' | 'dark';
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const forceSaveAsRef = useRef(false);
   const [status, setStatus] = useState<'converting' | 'ready' | 'error'>('converting');
   const [errorMsg, setErrorMsg] = useState<string>('');
-  const { showToast, saveActiveDocument } = useWorkspaceStore();
+  const { showToast, markTabDirty, persistConvertedBytes, registerLiveSaveTrigger } =
+    useWorkspaceStore();
 
   useEffect(() => {
     let disposed = false;
     let editorInstance: { destroyEditor?: () => void } | null = null;
+    let server: LocalDocumentServer | null = null;
+    const docKey = `${tab.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${tab.lastModified ?? Date.now()}`;
     const containerId = `oo-editor-${tab.id}`;
 
     async function boot() {
@@ -60,39 +76,65 @@ function OnlyOfficeRealHost({
         setStatus('converting');
         await loadOnlyOfficeApiScript();
 
-        // Convert incoming local OOXML file into ONLYOFFICE internal binary via x2t-wasm Worker
-        let binUrl: string | undefined;
-        if (tab.buffer && tab.buffer.byteLength > 0) {
-          const res = await x2tClient.convert({
-            fileName: tab.title,
-            inputExt: tab.extension || 'docx',
-            outputExt: 'bin',
-            data: tab.buffer,
-            direction: 'to-bin',
-          });
-          if (res.data) {
-            binUrl = URL.createObjectURL(new Blob([res.data]));
-          }
+        const initialBuffer =
+          tab.buffer && tab.buffer.byteLength > 0
+            ? tab.buffer
+            : createBlankOfficeBuffer(tab.type as EditableDocType);
+
+        if (!initialBuffer) {
+          throw new Error('缺少初始文档数据，请打开本地文件或新建 Word/Excel/PowerPoint');
         }
+
+        server = new LocalDocumentServer({
+          docKey,
+          title: tab.title,
+          fileType: tab.extension || 'docx',
+          initialBuffer,
+          callbacks: {
+            onDirtyChange: (dirty) => {
+              void markTabDirty(tab.id, dirty);
+            },
+            onSaveConverted: async (bytes, ext, isPrint) => {
+              if (isPrint) return;
+              const saveAs = forceSaveAsRef.current;
+              forceSaveAsRef.current = false;
+              await persistConvertedBytes(tab.id, bytes, ext, saveAs);
+            },
+            onError: (msg) => {
+              setErrorMsg(msg);
+              showToast(msg);
+            },
+          },
+        });
 
         if (disposed || !hostRef.current || !window.DocsAPI) return;
         hostRef.current.innerHTML = `<div id="${containerId}" style="width:100%;height:100%;"></div>`;
 
+        const docType = mapToOnlyOfficeDocType(tab.type as EditableDocType);
+
         editorInstance = new window.DocsAPI.DocEditor(containerId, {
-          documentType: mapToOnlyOfficeDocType(tab.type as EditableDocType),
+          documentType: docType,
           type: 'desktop',
           width: '100%',
           height: '100%',
           document: {
             title: tab.title,
             fileType: tab.extension || 'docx',
-            key: `${tab.id}-${tab.lastModified ?? Date.now()}`,
-            url: binUrl ?? '',
-            permissions: { edit: true, download: true, print: true },
+            key: docKey,
+            url: `${window.location.origin}/local/${docKey}/${encodeURIComponent(tab.title)}`,
+            permissions: {
+              edit: true,
+              download: true,
+              print: true,
+              comment: true,
+              review: true,
+            },
           },
           editorConfig: {
             mode: 'edit',
             lang: 'zh-CN',
+            coEditing: { mode: 'fast', change: false },
+            user: { id: 'local-user', name: '本地用户' },
             customization: {
               uiTheme: themeMode === 'dark' ? 'theme-m3-dark' : 'theme-m3-light',
               autosave: true,
@@ -102,14 +144,49 @@ function OnlyOfficeRealHost({
           },
           events: {
             onAppReady: () => {
-              const iframe = hostRef.current?.querySelector('iframe');
-              if (iframe) {
+              if (disposed || !server) return;
+              const iframe = hostRef.current?.querySelector<HTMLIFrameElement>(
+                'iframe[name="frameEditor"]',
+              );
+              const win = iframe?.contentWindow as OnlyOfficeIframeWindow | null;
+              if (iframe && win) {
+                const activeServer = server;
+                const xhrProxy = createXHRProxy(win.XMLHttpRequest, () => win.document.baseURI);
+                const fetchProxy = createFetchProxy(win);
+                xhrProxy.use((req) => activeServer.handleRequest(req));
+                fetchProxy.use((req) => activeServer.handleRequest(req));
+
+                Object.assign(win, {
+                  io: activeServer.getIoFactory(),
+                  XMLHttpRequest: xhrProxy,
+                  fetch: fetchProxy,
+                });
+
                 injectMaterial3SkinIntoIframe(iframe, themeMode, tab.type as EditableDocType);
+
+                // Wire Ctrl+S / TitleBar Save directly into ONLYOFFICE serialization -> x2t-wasm -> Disk
+                registerLiveSaveTrigger((forceSaveAs: boolean) => {
+                  const asc = win.Asc;
+                  const fmtKey = { word: 'DOCX', cell: 'XLSX', slide: 'PPTX', pdf: 'PDF' }[docType];
+                  const fileTypeCode = asc?.c_oAscFileType?.[fmtKey];
+                  if (
+                    !asc?.editor?.asc_DownloadAs ||
+                    !asc.asc_CDownloadOptions ||
+                    fileTypeCode === undefined
+                  ) {
+                    return false;
+                  }
+                  forceSaveAsRef.current = forceSaveAs;
+                  asc.editor.asc_DownloadAs(new asc.asc_CDownloadOptions(fileTypeCode));
+                  return true;
+                });
               }
-              setStatus('ready');
             },
-            onDownloadAs: () => {
-              void saveActiveDocument(true);
+            onDocumentReady: () => {
+              if (!disposed) setStatus('ready');
+            },
+            onDocumentStateChange: (e: { data?: boolean }) => {
+              if (e?.data) void markTabDirty(tab.id, true);
             },
           },
         });
@@ -125,9 +202,23 @@ function OnlyOfficeRealHost({
     void boot();
     return () => {
       disposed = true;
+      registerLiveSaveTrigger(null);
       editorInstance?.destroyEditor?.();
+      server?.destroy();
     };
-  }, [tab.id, tab.title, tab.extension, tab.type, tab.buffer, tab.lastModified, themeMode, showToast, saveActiveDocument]);
+  }, [
+    tab.id,
+    tab.title,
+    tab.extension,
+    tab.type,
+    tab.buffer,
+    tab.lastModified,
+    themeMode,
+    showToast,
+    markTabDirty,
+    persistConvertedBytes,
+    registerLiveSaveTrigger,
+  ]);
 
   return (
     <div className="relative flex flex-1 flex-col" style={{ minHeight: 'calc(100vh - 50px)' }}>

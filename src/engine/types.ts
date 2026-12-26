@@ -77,6 +77,7 @@ export interface X2tConvertRequest {
   inputExt: string;
   outputExt: string;
   data: ArrayBuffer;
+  media?: Record<string, ArrayBuffer>;
   direction: 'to-bin' | 'from-bin' | 'to-pdf';
 }
 
