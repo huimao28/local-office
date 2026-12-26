@@ -21,7 +21,8 @@
 | `SSH_PORT` | 选填 | SSH 端口（默认 `22`） |
 | `SSH_PRIVATE_KEY` | 二选一（推荐） | SSH 私钥完整内容（`-----BEGIN ...-----` 到 `-----END ...-----`） |
 | `SSH_PASSWORD` | 二选一 | 如果你用密码登录，直接填 SSH 登录密码即可（无需同时填私钥） |
-| `DEPLOY_PORT` | 选填 | 访问端口，默认 `8080`（避免与 80 端口冲突；如果 80 空闲也可以填 `80`） |
+| `DEPLOY_DOMAIN` | 推荐填 | 绑定的二级域名（例如 `office.huimaotech.com`）；填写后会自动配置独立 Nginx vhost（不影响同机其他站点）并自动通过 Certbot 申请免费 HTTPS 证书 |
+| `DEPLOY_PORT` | 选填 | 仅在未填 `DEPLOY_DOMAIN` 时生效，默认 `8080` |
 
 ---
 

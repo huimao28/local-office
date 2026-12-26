@@ -184,9 +184,59 @@ jobs:
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+          DEPLOY_DOMAIN: ${{ secrets.DEPLOY_DOMAIN }}
         run: |
           SSH_CMD="ssh -o StrictHostKeyChecking=no -p ${TARGET_PORT}"
-          sed "s/__DEPLOY_PORT__/${WEB_PORT}/g" deploy/nginx-tencent.conf > /tmp/local-office.nginx.conf
+          if [ -n "${DEPLOY_DOMAIN}" ]; then
+            sed "s/__DEPLOY_DOMAIN__/${DEPLOY_DOMAIN}/g" deploy/nginx-tencent-domain.conf > /tmp/local-office.nginx.conf
+            USE_DOMAIN="true"
+          else
+            sed "s/__DEPLOY_PORT__/${WEB_PORT}/g" deploy/nginx-tencent.conf > /tmp/local-office.nginx.conf
+            USE_DOMAIN="false"
+          fi
+
+          REMOTE_SCRIPT="
+            set -e
+            SUDO=''; [ \"\$(id -u)\" -ne 0 ] && SUDO='sudo'
+            if [ -d /etc/nginx/conf.d ]; then
+              CONF_PATH=/etc/nginx/conf.d/local-office.conf
+            else
+              CONF_PATH=/etc/nginx/sites-enabled/local-office.conf
+            fi
+
+            # Preserve existing SSL-managed config if Certbot already configured this domain
+            if [ \"${USE_DOMAIN}\" = 'true' ] && \${SUDO} test -f \"\${CONF_PATH}\" && \${SUDO} grep -q 'ssl_certificate' \"\${CONF_PATH}\"; then
+              echo 'Keeping existing HTTPS Nginx vhost configuration.'
+              rm -f /tmp/local-office.nginx.conf
+            else
+              \${SUDO} mv /tmp/local-office.nginx.conf \"\${CONF_PATH}\"
+            fi
+
+            \${SUDO} nginx -t
+            \${SUDO} systemctl enable nginx >/dev/null 2>&1 || true
+            \${SUDO} systemctl reload nginx || \${SUDO} systemctl restart nginx
+
+            if [ \"${USE_DOMAIN}\" = 'true' ] && ! \${SUDO} grep -q 'ssl_certificate' \"\${CONF_PATH}\"; then
+              echo 'Attempting automatic HTTPS certificate via certbot for ${DEPLOY_DOMAIN}...'
+              if ! command -v certbot >/dev/null 2>&1; then
+                if command -v apt-get >/dev/null 2>&1; then
+                  \${SUDO} apt-get install -y -qq certbot python3-certbot-nginx || true
+                elif command -v dnf >/dev/null 2>&1; then
+                  \${SUDO} dnf install -y -q certbot python3-certbot-nginx || true
+                fi
+              fi
+              if command -v certbot >/dev/null 2>&1; then
+                \${SUDO} certbot --nginx -d \"${DEPLOY_DOMAIN}\" --non-interactive --agree-tos --register-unsafely-without-email --redirect || \
+                  echo '⚠️ Certbot 自动签发暂未成功（可能 DNS 未生效或 80 端口未放行），当前已保留 HTTP 可用状态。'
+              fi
+            fi
+
+            if [ \"${USE_DOMAIN}\" = 'true' ]; then
+              curl -fsS -I -H \"Host: ${DEPLOY_DOMAIN}\" http://127.0.0.1:80/ | head -n 5 || true
+            else
+              curl -fsS -I http://127.0.0.1:${WEB_PORT}/ | head -n 5
+            fi
+          "
 
           if [ "${SSH_AUTH_MODE}" = "key" ]; then
             rsync -az --delete --exclude='vendor/' -e "${SSH_CMD} -i ~/.ssh/id_deploy" \
@@ -194,38 +244,18 @@ jobs:
             scp -o StrictHostKeyChecking=no -P "${TARGET_PORT}" -i ~/.ssh/id_deploy \
               /tmp/local-office.nginx.conf "${TARGET_USER}@${SSH_HOST}:/tmp/local-office.nginx.conf"
             ssh -o StrictHostKeyChecking=no -p "${TARGET_PORT}" -i ~/.ssh/id_deploy \
-              "${TARGET_USER}@${SSH_HOST}" "
-                set -e
-                SUDO=''; [ \"\$(id -u)\" -ne 0 ] && SUDO='sudo'
-                if [ -d /etc/nginx/conf.d ]; then
-                  \${SUDO} mv /tmp/local-office.nginx.conf /etc/nginx/conf.d/local-office.conf
-                else
-                  \${SUDO} mv /tmp/local-office.nginx.conf /etc/nginx/sites-enabled/local-office.conf
-                fi
-                \${SUDO} nginx -t
-                \${SUDO} systemctl enable nginx >/dev/null 2>&1 || true
-                \${SUDO} systemctl reload nginx || \${SUDO} systemctl restart nginx
-                curl -fsS -I http://127.0.0.1:${WEB_PORT}/ | head -n 5
-              "
+              "${TARGET_USER}@${SSH_HOST}" "${REMOTE_SCRIPT}"
           else
             sshpass -p "${SSH_PASSWORD}" rsync -az --delete --exclude='vendor/' -e "${SSH_CMD}" \
               dist/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/"
             sshpass -p "${SSH_PASSWORD}" scp -o StrictHostKeyChecking=no -P "${TARGET_PORT}" \
               /tmp/local-office.nginx.conf "${TARGET_USER}@${SSH_HOST}:/tmp/local-office.nginx.conf"
             sshpass -p "${SSH_PASSWORD}" ssh -o StrictHostKeyChecking=no -p "${TARGET_PORT}" \
-              "${TARGET_USER}@${SSH_HOST}" "
-                set -e
-                SUDO=''; [ \"\$(id -u)\" -ne 0 ] && SUDO='sudo'
-                if [ -d /etc/nginx/conf.d ]; then
-                  \${SUDO} mv /tmp/local-office.nginx.conf /etc/nginx/conf.d/local-office.conf
-                else
-                  \${SUDO} mv /tmp/local-office.nginx.conf /etc/nginx/sites-enabled/local-office.conf
-                fi
-                \${SUDO} nginx -t
-                \${SUDO} systemctl enable nginx >/dev/null 2>&1 || true
-                \${SUDO} systemctl reload nginx || \${SUDO} systemctl restart nginx
-                curl -fsS -I http://127.0.0.1:${WEB_PORT}/ | head -n 5
-              "
+              "${TARGET_USER}@${SSH_HOST}" "${REMOTE_SCRIPT}"
           fi
 
-          echo "✅ 部署成功！请在腾讯云防火墙放行 TCP ${WEB_PORT} 端口后访问：http://${SSH_HOST}:${WEB_PORT}"
+          if [ -n "${DEPLOY_DOMAIN}" ]; then
+            echo "✅ 部署成功！请访问：https://${DEPLOY_DOMAIN}"
+          else
+            echo "✅ 部署成功！请在腾讯云防火墙放行 TCP ${WEB_PORT} 端口后访问：http://${SSH_HOST}:${WEB_PORT}"
+          fi
