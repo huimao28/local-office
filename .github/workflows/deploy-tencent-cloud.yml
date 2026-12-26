@@ -1,0 +1,231 @@
+name: Deploy to Tencent Cloud
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      refresh_vendor_assets:
+        description: "强制重新拉取 ONLYOFFICE 9.3 与 x2t-wasm 资产（首次部署会自动拉取）"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-tencent-cloud
+  cancel-in-progress: false
+
+env:
+  DS_VERSION: "9.3.1"
+  X2T_RELEASE: "v9.3.2%2B4"
+  VENDOR_TAG: "ds-9.3.1-x2t-9.3.2-4-m3v1"
+  REMOTE_WEB_ROOT: "/var/www/local-office"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js & pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@10 --activate
+
+      - name: Build LocalOffice PWA frontend
+        run: |
+          pnpm install
+          pnpm typecheck
+          pnpm build
+          # Pre-compress static JS/CSS for Nginx gzip_static
+          find dist -type f \( -name "*.js" -o -name "*.css" -o -name "*.svg" -o -name "*.json" \) -exec gzip -k -9 {} \;
+
+      - name: Configure SSH access to Tencent Cloud
+        id: ssh_check
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          if [ -z "${SSH_HOST}" ]; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::缺少 GitHub Secret: SSH_HOST（请先在仓库 Settings -> Secrets and variables -> Actions 中配置腾讯云公网 IP）"
+              exit 1
+            fi
+            echo "::notice::尚未配置 SSH_HOST Secret，前端构建已验证通过，跳过腾讯云部署步骤。配置 Secrets 后请手动点击 Run workflow。"
+            echo "can_deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "${SSH_PRIVATE_KEY}" ] && [ -z "${SSH_PASSWORD}" ]; then
+            echo "::error::请至少配置 SSH_PRIVATE_KEY 或 SSH_PASSWORD 其中之一"
+            exit 1
+          fi
+
+          echo "can_deploy=true" >> "$GITHUB_OUTPUT"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          PORT="${SSH_PORT:-22}"
+          USER_NAME="${SSH_USER:-root}"
+          echo "TARGET_USER=${USER_NAME}" >> "$GITHUB_ENV"
+          echo "TARGET_PORT=${PORT}" >> "$GITHUB_ENV"
+
+          if [ -n "${SSH_PRIVATE_KEY}" ]; then
+            printf '%s\n' "${SSH_PRIVATE_KEY}" > ~/.ssh/id_deploy
+            chmod 600 ~/.ssh/id_deploy
+            echo "SSH_AUTH_MODE=key" >> "$GITHUB_ENV"
+          else
+            sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+            echo "SSH_AUTH_MODE=password" >> "$GITHUB_ENV"
+          fi
+
+      - name: Check remote vendor assets & bootstrap Nginx on Tencent Cloud
+        id: remote_check
+        if: steps.ssh_check.outputs.can_deploy == 'true'
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          PORT="${TARGET_PORT}"
+          USER_NAME="${TARGET_USER}"
+          WEB_PORT="${DEPLOY_PORT:-8080}"
+          echo "WEB_PORT=${WEB_PORT}" >> "$GITHUB_ENV"
+
+          SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=15 -p ${PORT}"
+          run_ssh() {
+            if [ "${SSH_AUTH_MODE}" = "key" ]; then
+              ssh ${SSH_OPTS} -i ~/.ssh/id_deploy "${USER_NAME}@${SSH_HOST}" "$@"
+            else
+              sshpass -p "${SSH_PASSWORD}" ssh ${SSH_OPTS} "${USER_NAME}@${SSH_HOST}" "$@"
+            fi
+          }
+
+          REMOTE_VER=$(run_ssh "
+            set -e
+            SUDO=''
+            if [ \"\$(id -u)\" -ne 0 ]; then SUDO='sudo'; fi
+            if ! command -v nginx >/dev/null 2>&1 || ! command -v rsync >/dev/null 2>&1; then
+              if command -v apt-get >/dev/null 2>&1; then
+                \${SUDO} apt-get update -qq
+                \${SUDO} apt-get install -y -qq nginx rsync
+              elif command -v dnf >/dev/null 2>&1; then
+                \${SUDO} dnf install -y -q nginx rsync
+              elif command -v yum >/dev/null 2>&1; then
+                \${SUDO} yum install -y -q nginx rsync
+              fi
+            fi
+            \${SUDO} mkdir -p ${REMOTE_WEB_ROOT}/vendor
+            \${SUDO} chown -R \$(whoami):\$(whoami) ${REMOTE_WEB_ROOT}
+            cat ${REMOTE_WEB_ROOT}/vendor/.version 2>/dev/null || echo 'NONE'
+          " | tail -n 1 | tr -d '\r')
+
+          echo "Remote vendor tag: ${REMOTE_VER}"
+          echo "Desired vendor tag: ${VENDOR_TAG}"
+
+          if [ "${{ github.event.inputs.refresh_vendor_assets }}" = "true" ] || [ "${REMOTE_VER}" != "${VENDOR_TAG}" ]; then
+            echo "need_vendor=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "need_vendor=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build ONLYOFFICE 9.3 + x2t-wasm vendor assets on GitHub Runner
+        if: steps.remote_check.outputs.need_vendor == 'true'
+        run: |
+          mkdir -p /tmp/vendor/onlyoffice /tmp/vendor/x2t
+
+          echo "==> Downloading x2t-wasm (${X2T_RELEASE})..."
+          curl -fSL "https://github.com/cryptpad/onlyoffice-x2t-wasm/releases/download/${X2T_RELEASE}/x2t.zip" -o /tmp/x2t.zip
+          unzip -qo /tmp/x2t.zip -d /tmp/vendor/x2t
+          rm -f /tmp/x2t.zip
+          find /tmp/vendor/x2t -type f \( -name "*.wasm" -o -name "*.js" \) -exec gzip -k -9 {} \;
+
+          echo "==> Extracting ONLYOFFICE ${DS_VERSION} static assets..."
+          docker run --name oo-extract --entrypoint /bin/bash "onlyoffice/documentserver:${DS_VERSION}" -c "documentserver-generate-allfonts.sh false"
+          docker cp oo-extract:/var/www/onlyoffice/documentserver/fonts         /tmp/vendor/onlyoffice/fonts
+          docker cp oo-extract:/var/www/onlyoffice/documentserver/sdkjs         /tmp/vendor/onlyoffice/sdkjs
+          docker cp oo-extract:/var/www/onlyoffice/documentserver/web-apps      /tmp/vendor/onlyoffice/web-apps
+          docker cp oo-extract:/var/www/onlyoffice/documentserver/sdkjs-plugins /tmp/vendor/onlyoffice/sdkjs-plugins
+          docker rm -f oo-extract
+
+          cp /tmp/vendor/onlyoffice/web-apps/apps/api/documents/api.js.tpl \
+             /tmp/vendor/onlyoffice/web-apps/apps/api/documents/api.js
+          cp onlyoffice-skin/themes/*.json \
+             /tmp/vendor/onlyoffice/web-apps/apps/common/main/resources/themes/
+
+          echo "${VENDOR_TAG}" > /tmp/vendor/.version
+          du -sh /tmp/vendor/onlyoffice /tmp/vendor/x2t
+
+      - name: Sync vendor assets to Tencent Cloud (first run or forced refresh)
+        if: steps.remote_check.outputs.need_vendor == 'true'
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          SSH_CMD="ssh -o StrictHostKeyChecking=no -p ${TARGET_PORT}"
+          if [ "${SSH_AUTH_MODE}" = "key" ]; then
+            rsync -az --delete -e "${SSH_CMD} -i ~/.ssh/id_deploy" \
+              /tmp/vendor/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/vendor/"
+          else
+            sshpass -p "${SSH_PASSWORD}" rsync -az --delete -e "${SSH_CMD}" \
+              /tmp/vendor/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/vendor/"
+          fi
+
+      - name: Sync LocalOffice PWA bundle & configure Nginx
+        if: steps.ssh_check.outputs.can_deploy == 'true'
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          SSH_CMD="ssh -o StrictHostKeyChecking=no -p ${TARGET_PORT}"
+          sed "s/__DEPLOY_PORT__/${WEB_PORT}/g" deploy/nginx-tencent.conf > /tmp/local-office.nginx.conf
+
+          if [ "${SSH_AUTH_MODE}" = "key" ]; then
+            rsync -az --delete --exclude='vendor/' -e "${SSH_CMD} -i ~/.ssh/id_deploy" \
+              dist/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/"
+            scp -o StrictHostKeyChecking=no -P "${TARGET_PORT}" -i ~/.ssh/id_deploy \
+              /tmp/local-office.nginx.conf "${TARGET_USER}@${SSH_HOST}:/tmp/local-office.nginx.conf"
+            ssh -o StrictHostKeyChecking=no -p "${TARGET_PORT}" -i ~/.ssh/id_deploy \
+              "${TARGET_USER}@${SSH_HOST}" "
+                set -e
+                SUDO=''; [ \"\$(id -u)\" -ne 0 ] && SUDO='sudo'
+                if [ -d /etc/nginx/conf.d ]; then
+                  \${SUDO} mv /tmp/local-office.nginx.conf /etc/nginx/conf.d/local-office.conf
+                else
+                  \${SUDO} mv /tmp/local-office.nginx.conf /etc/nginx/sites-enabled/local-office.conf
+                fi
+                \${SUDO} nginx -t
+                \${SUDO} systemctl enable nginx >/dev/null 2>&1 || true
+                \${SUDO} systemctl reload nginx || \${SUDO} systemctl restart nginx
+                curl -fsS -I http://127.0.0.1:${WEB_PORT}/ | head -n 5
+              "
+          else
+            sshpass -p "${SSH_PASSWORD}" rsync -az --delete --exclude='vendor/' -e "${SSH_CMD}" \
+              dist/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/"
+            sshpass -p "${SSH_PASSWORD}" scp -o StrictHostKeyChecking=no -P "${TARGET_PORT}" \
+              /tmp/local-office.nginx.conf "${TARGET_USER}@${SSH_HOST}:/tmp/local-office.nginx.conf"
+            sshpass -p "${SSH_PASSWORD}" ssh -o StrictHostKeyChecking=no -p "${TARGET_PORT}" \
+              "${TARGET_USER}@${SSH_HOST}" "
+                set -e
+                SUDO=''; [ \"\$(id -u)\" -ne 0 ] && SUDO='sudo'
+                if [ -d /etc/nginx/conf.d ]; then
+                  \${SUDO} mv /tmp/local-office.nginx.conf /etc/nginx/conf.d/local-office.conf
+                else
+                  \${SUDO} mv /tmp/local-office.nginx.conf /etc/nginx/sites-enabled/local-office.conf
+                fi
+                \${SUDO} nginx -t
+                \${SUDO} systemctl enable nginx >/dev/null 2>&1 || true
+                \${SUDO} systemctl reload nginx || \${SUDO} systemctl restart nginx
+                curl -fsS -I http://127.0.0.1:${WEB_PORT}/ | head -n 5
+              "
+          fi
+
+          echo "✅ 部署成功！请在腾讯云防火墙放行 TCP ${WEB_PORT} 端口后访问：http://${SSH_HOST}:${WEB_PORT}"

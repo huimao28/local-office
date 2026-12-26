@@ -17,6 +17,14 @@
 
 ## 一键部署到你自己的服务器（推荐）
 
+### 方式 A：腾讯云国内服务器 GitHub Actions 自动部署（零拉取超时，最省心）
+
+如果你的服务器在国内节点，直接拉取 Docker Hub / GitHub 容易超时。本仓库已内置 [deploy-tencent-cloud.yml](.github/workflows/deploy-tencent-cloud.yml)，可在 GitHub 海外 Runner 自动完成 ONLYOFFICE 9.3 + `x2t-wasm` + 前端 PWA 构建，并增量 `rsync` 到你的腾讯云服务器自动配置 Nginx：
+
+👉 查看 3 步配置指南：[deploy/TENCENT_CLOUD_DEPLOY.md](deploy/TENCENT_CLOUD_DEPLOY.md)
+
+### 方式 B：服务器本机 Docker Compose 一键构建
+
 只需一台带 Docker 的轻量服务器（1核1G VPS 即可，无后端文档计算负载）：
 
 ```bash
