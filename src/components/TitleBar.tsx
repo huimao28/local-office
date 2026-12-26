@@ -159,7 +159,7 @@ export function TitleBar() {
       <div className="flex shrink-0 items-center gap-1.5">
         <button
           onClick={toggleAiDrawer}
-          title="打开端侧离线 AI 助手（Chrome Built-in AI / Gemini Nano）"
+          title="打开 AI 助手（支持端侧 Built-in AI 与自有 API Key 切换）"
           className="m3-spring flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-semibold shadow-xs transition-all hover:scale-[1.03] active:scale-95"
           style={{
             backgroundColor: aiDrawerOpen
@@ -171,7 +171,7 @@ export function TitleBar() {
           }}
         >
           <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--md-primary)' }} />
-          <span className="hidden sm:inline">端侧 AI</span>
+          <span className="hidden sm:inline">AI 助手</span>
         </button>
 
         <button

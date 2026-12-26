@@ -6,7 +6,14 @@ import { x2tClient } from '../src/engine/x2tClient';
 import { AvsFileType, extensionToAvsFormat, extensionToBinFormat } from '../src/engine/types';
 import { MockSocket } from '../src/engine/mockSocket';
 import { detectDocType } from '../src/services/fileSystem';
-import { probeLocalAiCapabilities } from '../src/services/localAi';
+import {
+  fetchProviderModels,
+  probeLocalAiCapabilities,
+  resolveAiEndpoint,
+  resolveModelsEndpoint,
+  runByokAiTask,
+  type ByokProviderProfile,
+} from '../src/services/localAi';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -230,5 +237,106 @@ describe('Chrome Built-in AI capability probe', () => {
     expect(report.supported).toBe(false);
     expect(report.availability).toBe('unavailable');
     expect(report.apis.prompt).toBe(false);
+  });
+});
+
+describe('BYOK OpenAI-compatible AI client (wechat-notify-evo parity)', () => {
+  it('resolves Chat Completions, Responses, and /models endpoints accurately', () => {
+    expect(resolveAiEndpoint('https://api.openai.com/', true, 'responses')).toBe(
+      'https://api.openai.com/v1/responses',
+    );
+    expect(resolveAiEndpoint('https://api.deepseek.com', false, 'chat_completions')).toBe(
+      'https://api.deepseek.com/chat/completions',
+    );
+    expect(resolveAiEndpoint('https://openrouter.ai/api', true, 'chat_completions')).toBe(
+      'https://openrouter.ai/api/v1/chat/completions',
+    );
+    expect(
+      resolveAiEndpoint('https://custom.example.com/v1/chat/completions', true, 'responses'),
+    ).toBe('https://custom.example.com/v1/chat/completions');
+
+    expect(resolveModelsEndpoint('https://api.openai.com/v1/responses', true)).toBe(
+      'https://api.openai.com/v1/models',
+    );
+    expect(resolveModelsEndpoint('https://api.deepseek.com', false)).toBe(
+      'https://api.deepseek.com/models',
+    );
+  });
+
+  it('fetches model IDs from /models and streams both Chat Completions and Responses SSE', async () => {
+    const makeSseResponse = (chunks: string[]) => {
+      const enc = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(enc.encode(chunk));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      });
+    };
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        Response.json({ data: [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }] }),
+      )
+      .mockResolvedValueOnce(
+        makeSseResponse([
+          'data: {"choices":[{"delta":{"content":"你好，"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"世界！"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ]),
+      )
+      .mockResolvedValueOnce(
+        makeSseResponse([
+          'data: {"type":"response.output_text.delta","delta":"=SUM("}\n\n',
+          'data: {"type":"response.output_text.delta","delta":"A1:A10)"}\n\n',
+          'data: [DONE]\n\n',
+        ]),
+      );
+
+    const deepseekProfile: ByokProviderProfile = {
+      kind: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'sk-test-key',
+      model: 'deepseek-chat',
+      apiMode: 'chat_completions',
+      appendV1: false,
+      remoteModels: [],
+    };
+
+    const models = await fetchProviderModels(deepseekProfile);
+    expect(models).toEqual(['deepseek-chat', 'deepseek-reasoner']);
+
+    const chatChunks: string[] = [];
+    const chatOut = await runByokAiTask({
+      profile: deepseekProfile,
+      presetId: 'polish',
+      input: '原始草稿',
+      onChunk: (t) => chatChunks.push(t),
+    });
+    expect(chatOut).toBe('你好，世界！');
+    expect(chatChunks).toEqual(['你好，', '你好，世界！']);
+
+    const openaiProfile: ByokProviderProfile = {
+      kind: 'openai',
+      baseUrl: 'https://api.openai.com',
+      apiKey: 'sk-test-openai',
+      model: 'gpt-5-mini',
+      apiMode: 'responses',
+      appendV1: true,
+      remoteModels: [],
+    };
+
+    const respOut = await runByokAiTask({
+      profile: openaiProfile,
+      presetId: 'formula',
+      input: '求和 A1 到 A10',
+    });
+    expect(respOut).toBe('=SUM(A1:A10)');
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 });
