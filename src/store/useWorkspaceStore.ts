@@ -16,14 +16,18 @@ import {
   type PickedLocalFile,
 } from '@/services/fileSystem';
 import {
+  listOpfsDrafts,
   listRecentFiles,
+  readDraftFromOpfs,
   removeDraftFromOpfs,
   saveDraftToOpfs,
   upsertRecentFile,
+  type OpfsDraftMeta,
 } from '@/services/storage';
 import { inspectLocalFonts } from '@/services/localFonts';
 import { probeRuntimeAssets } from '@/engine/onlyofficeRuntime';
 import { createBlankOfficeBuffer } from '@/engine/blankOoxml';
+import { createTemplateBuffer, OFFICE_TEMPLATES } from '@/engine/templates';
 
 const HOME_TAB: OpenDocumentTab = {
   id: 'home',
@@ -38,7 +42,7 @@ const DEMO_TABS: OpenDocumentTab[] = [
   {
     id: 'demo-word',
     type: 'word',
-    title: 'LocalOffice_架构方案.docx',
+    title: 'HuimaoDocs_架构方案.docx',
     extension: 'docx',
     closable: true,
     dirty: false,
@@ -74,8 +78,10 @@ interface WorkspaceState {
   activeTabId: string;
   tabs: OpenDocumentTab[];
   recentFiles: RecentLocalFile[];
+  opfsDrafts: OpfsDraftMeta[];
   backstageOpen: boolean;
   backstageSection: 'info' | 'export' | 'offline' | 'fonts';
+  aiDrawerOpen: boolean;
   toastMessage: string | null;
   runtimeStatus: RuntimeAssetsStatus;
   localFonts: LocalFontSummary;
@@ -87,9 +93,12 @@ interface WorkspaceState {
   switchTab: (id: string) => void;
   closeTab: (id: string) => void;
   createBlankDocument: (type: EditableDocType) => void;
+  createFromTemplate: (templateId: string) => void;
   openLocalFileViaPicker: () => Promise<void>;
   openPickedFile: (picked: PickedLocalFile) => Promise<void>;
   openRecentFile: (entry: RecentLocalFile) => Promise<void>;
+  recoverOpfsDraft: (draft: OpfsDraftMeta) => Promise<void>;
+  discardOpfsDraft: (draftKey: string) => Promise<void>;
   markTabDirty: (id: string, dirty: boolean, latestBuffer?: ArrayBuffer) => Promise<void>;
   registerLiveSaveTrigger: (trigger: LiveSaveTrigger | null) => void;
   persistConvertedBytes: (
@@ -101,6 +110,8 @@ interface WorkspaceState {
   saveActiveDocument: (forceSaveAs?: boolean) => Promise<void>;
   openBackstage: (section?: 'info' | 'export' | 'offline' | 'fonts') => void;
   closeBackstage: () => void;
+  toggleAiDrawer: () => void;
+  closeAiDrawer: () => void;
   refreshLocalFonts: () => Promise<void>;
   showToast: (message: string) => void;
 }
@@ -121,8 +132,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   activeTabId: 'home',
   tabs: DEMO_TABS,
   recentFiles: [],
+  opfsDrafts: [],
   backstageOpen: false,
   backstageSection: 'info',
+  aiDrawerOpen: false,
   toastMessage: null,
   runtimeStatus: {
     checked: false,
@@ -143,11 +156,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const { tabs, activeTabId, themeMode } = get();
     syncTheme(tabs, activeTabId, themeMode);
 
-    const [recentFiles, runtimeStatus] = await Promise.all([
+    const [recentFiles, opfsDrafts, runtimeStatus] = await Promise.all([
       listRecentFiles(),
+      listOpfsDrafts(),
       probeRuntimeAssets(),
     ]);
-    set({ recentFiles, runtimeStatus });
+    set({ recentFiles, opfsDrafts, runtimeStatus });
   },
 
   setThemeMode: (mode) => {
@@ -205,6 +219,31 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ tabs: nextTabs, activeTabId: id });
     syncTheme(nextTabs, id, get().themeMode);
     get().showToast(`已创建标准本地 ${newTab.title}`);
+  },
+
+  createFromTemplate: (templateId) => {
+    const template = OFFICE_TEMPLATES.find((t) => t.id === templateId);
+    if (!template) return;
+    const buffer = createTemplateBuffer(template.id);
+    if (!buffer) return;
+
+    const id = `tpl-${template.id}-${Date.now()}`;
+    const newTab: OpenDocumentTab = {
+      id,
+      type: template.type,
+      title: template.fileName,
+      extension: template.extension,
+      closable: true,
+      dirty: true,
+      fileSize: buffer.byteLength,
+      lastModified: Date.now(),
+      buffer,
+      draftKey: id,
+    };
+    const nextTabs = [...get().tabs, newTab];
+    set({ tabs: nextTabs, activeTabId: id });
+    syncTheme(nextTabs, id, get().themeMode);
+    get().showToast(`已从本地模板生成 ${template.fileName}`);
   },
 
   openLocalFileViaPicker: async () => {
@@ -271,6 +310,44 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
   },
 
+  recoverOpfsDraft: async (draft) => {
+    const buffer = await readDraftFromOpfs(draft.draftKey);
+    if (!buffer) {
+      await removeDraftFromOpfs(draft.draftKey);
+      const opfsDrafts = await listOpfsDrafts();
+      set({ opfsDrafts });
+      get().showToast('该草稿的 OPFS 本地数据已失效，已自动清理');
+      return;
+    }
+
+    const { type, extension } = detectDocType(draft.title || `recovered.${draft.extension}`);
+    const id = `recovered-${Date.now()}`;
+    const newTab: OpenDocumentTab = {
+      id,
+      type,
+      title: draft.title,
+      extension: draft.extension || extension,
+      closable: true,
+      dirty: true,
+      fileSize: buffer.byteLength,
+      lastModified: draft.updatedAt,
+      buffer,
+      draftKey: draft.draftKey,
+    };
+
+    const nextTabs = [...get().tabs, newTab];
+    set({ tabs: nextTabs, activeTabId: id });
+    syncTheme(nextTabs, id, get().themeMode);
+    get().showToast(`已从本机 OPFS 恢复草稿：${draft.title}`);
+  },
+
+  discardOpfsDraft: async (draftKey) => {
+    await removeDraftFromOpfs(draftKey);
+    const opfsDrafts = await listOpfsDrafts();
+    set({ opfsDrafts });
+    get().showToast('已清除该条本地 OPFS 草稿');
+  },
+
   markTabDirty: async (id, dirty, latestBuffer) => {
     const tabs = get().tabs.map((t) =>
       t.id === id
@@ -280,7 +357,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ tabs });
     const target = tabs.find((t) => t.id === id);
     if (dirty && target?.draftKey && latestBuffer) {
-      await saveDraftToOpfs(target.draftKey, latestBuffer);
+      await saveDraftToOpfs(target.draftKey, latestBuffer, {
+        title: target.title,
+        extension: target.extension || 'docx',
+      });
+      const opfsDrafts = await listOpfsDrafts();
+      set({ opfsDrafts });
     }
   },
 
@@ -317,6 +399,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     if (tab.draftKey) {
       await removeDraftFromOpfs(tab.draftKey);
+      const opfsDrafts = await listOpfsDrafts();
+      set({ opfsDrafts });
     }
 
     const methodLabel =
@@ -342,7 +426,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const payload =
         tab.buffer ??
         createBlankOfficeBuffer(tab.type) ??
-        new TextEncoder().encode(`LocalOffice (${tab.title})`).buffer;
+        new TextEncoder().encode(`Huimao Docs (${tab.title})`).buffer;
 
       await get().persistConvertedBytes(tab.id, payload, tab.extension || 'docx', forceSaveAs);
     } catch (err) {
@@ -353,6 +437,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   openBackstage: (section = 'info') => set({ backstageOpen: true, backstageSection: section }),
   closeBackstage: () => set({ backstageOpen: false }),
+  toggleAiDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
+  closeAiDrawer: () => set({ aiDrawerOpen: false }),
 
   refreshLocalFonts: async () => {
     const summary = await inspectLocalFonts();

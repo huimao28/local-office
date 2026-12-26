@@ -2,8 +2,17 @@ import { openDB, type IDBPDatabase } from 'idb';
 import type { RecentLocalFile } from '@/types/office';
 
 const DB_NAME = 'local-office-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_RECENT = 'recent-files';
+const STORE_DRAFTS = 'opfs-drafts-meta';
+
+export interface OpfsDraftMeta {
+  draftKey: string;
+  title: string;
+  extension: string;
+  size: number;
+  updatedAt: number;
+}
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -14,6 +23,10 @@ function getDb() {
         if (!db.objectStoreNames.contains(STORE_RECENT)) {
           const store = db.createObjectStore(STORE_RECENT, { keyPath: 'id' });
           store.createIndex('lastOpened', 'lastOpened');
+        }
+        if (!db.objectStoreNames.contains(STORE_DRAFTS)) {
+          const draftStore = db.createObjectStore(STORE_DRAFTS, { keyPath: 'draftKey' });
+          draftStore.createIndex('updatedAt', 'updatedAt');
         }
       },
     });
@@ -53,7 +66,11 @@ export async function removeRecentFile(id: string): Promise<void> {
  * OPFS (Origin Private File System) auto-save draft recovery.
  * Keeps uncommitted edits safe across browser restarts or battery loss.
  */
-export async function saveDraftToOpfs(draftKey: string, data: ArrayBuffer): Promise<boolean> {
+export async function saveDraftToOpfs(
+  draftKey: string,
+  data: ArrayBuffer,
+  meta?: { title: string; extension: string },
+): Promise<boolean> {
   if (!navigator.storage?.getDirectory) return false;
   try {
     const root = await navigator.storage.getDirectory();
@@ -62,10 +79,31 @@ export async function saveDraftToOpfs(draftKey: string, data: ArrayBuffer): Prom
     const writable = await fileHandle.createWritable();
     await writable.write(data);
     await writable.close();
+
+    if (meta) {
+      const db = await getDb();
+      await db.put(STORE_DRAFTS, {
+        draftKey,
+        title: meta.title,
+        extension: meta.extension,
+        size: data.byteLength,
+        updatedAt: Date.now(),
+      } satisfies OpfsDraftMeta);
+    }
     return true;
   } catch (err) {
     console.warn('[opfs] saveDraftToOpfs failed:', err);
     return false;
+  }
+}
+
+export async function listOpfsDrafts(): Promise<OpfsDraftMeta[]> {
+  try {
+    const db = await getDb();
+    const all = (await db.getAll(STORE_DRAFTS)) as OpfsDraftMeta[];
+    return all.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10);
+  } catch {
+    return [];
   }
 }
 
@@ -83,6 +121,12 @@ export async function readDraftFromOpfs(draftKey: string): Promise<ArrayBuffer |
 }
 
 export async function removeDraftFromOpfs(draftKey: string): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.delete(STORE_DRAFTS, draftKey);
+  } catch {
+    // ignore
+  }
   if (!navigator.storage?.getDirectory) return;
   try {
     const root = await navigator.storage.getDirectory();

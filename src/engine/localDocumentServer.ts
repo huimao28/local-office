@@ -1,18 +1,47 @@
 import { createMockIoFactory, type MockSocket } from './mockSocket';
 import { x2tClient } from './x2tClient';
 
+export const AscSaveTypes = {
+  PartStart: 0,
+  Part: 1,
+  Complete: 2,
+  CompleteAll: 3,
+} as const;
+
+export interface DownloadAsCommand {
+  c?: string;
+  savetype?: number;
+  title?: string;
+  format?: string;
+  outputformat?: number;
+  nobase64?: boolean;
+}
+
 export interface LocalServerCallbacks {
   onDirtyChange?: (dirty: boolean) => void;
   onSaveConverted?: (data: ArrayBuffer, extension: string, isPrint: boolean) => Promise<void> | void;
   onError?: (message: string) => void;
 }
 
+function mergeUint8Arrays(chunks: Uint8Array[]): ArrayBuffer {
+  const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out.buffer;
+}
+
 /**
  * Pure browser-side DocumentServer shim for ONLYOFFICE 9.3.
- * Handles:
+ * Protocol-accurate implementation:
  *  - Socket.IO handshake (auth, authChanges, documentOpen, saveChanges, isSaveLock, getLock, rpc pathurls)
  *  - Media uploads (/upload/<key>) kept in memory & mapped to blob: URLs
- *  - Save / Download As / Print (/downloadas/<key>) converted locally via x2t-wasm Worker
+ *  - Chunked Save / Download As / Print (/downloadas/<key>?cmd=...) reassembled across
+ *    AscSaveTypes (PartStart/Part/Complete/CompleteAll), converted via x2t-wasm Worker,
+ *    and acknowledged over WebSocket `documentOpen` so ONLYOFFICE exits its save spinner cleanly.
  */
 export class LocalDocumentServer {
   public readonly docKey: string;
@@ -30,18 +59,26 @@ export class LocalDocumentServer {
   private loadPromise: Promise<void> | null = null;
   private expectPrintNext = false;
 
+  private downloadId = '';
+  private downloadParts: Uint8Array[] = [];
+
   constructor(params: {
     docKey: string;
     title: string;
     fileType: string;
     initialBuffer: ArrayBuffer;
     callbacks?: LocalServerCallbacks;
+    skipInitialConvert?: boolean;
   }) {
     this.docKey = params.docKey;
     this.title = params.title;
     this.fileType = params.fileType.toLowerCase();
     this.callbacks = params.callbacks ?? {};
-    this.loadPromise = this.prepareInitialBinary(params.initialBuffer);
+    if (!params.skipInitialConvert) {
+      this.loadPromise = this.prepareInitialBinary(params.initialBuffer);
+    } else {
+      this.registerFile('Editor.bin', new Uint8Array(params.initialBuffer));
+    }
   }
 
   public getIoFactory() {
@@ -65,6 +102,7 @@ export class LocalDocumentServer {
     }
     this.urlsMap.clear();
     this.fsMap.clear();
+    this.downloadParts = [];
   }
 
   private async prepareInitialBinary(inputBuffer: ArrayBuffer): Promise<void> {
@@ -240,14 +278,13 @@ export class LocalDocumentServer {
    * HTTP middleware attached to both ProxyXMLHttpRequest and ProxyFetch inside the ONLYOFFICE iframe.
    */
   public async handleRequest(request: Request): Promise<Response | null> {
-    const url = new URL(request.url, window.location.origin);
+    const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const url = new URL(request.url, baseOrigin);
 
-    // 1. Intercept empty local plugins manifest to prevent 404 noise
     if (url.pathname.endsWith('/plugins.json')) {
       return Response.json({ pluginsData: [] });
     }
 
-    // 2. Intercept embedded image / media upload inside editor
     if (url.pathname.includes(`/upload/${this.docKey}`)) {
       const bytes = new Uint8Array(await request.arrayBuffer());
       const filename = `image-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.png`;
@@ -256,47 +293,121 @@ export class LocalDocumentServer {
       return Response.json({ [path]: blobUrl });
     }
 
-    // 3. Intercept Save / Download As / Print export (Editor.bin -> real OOXML or PDF via x2t-wasm)
     if (url.pathname.includes(`/downloadas/${this.docKey}`)) {
-      const rawBin = await request.arrayBuffer();
-      const isPrint = this.expectPrintNext || url.searchParams.get('outputformat') === '513';
-      this.expectPrintNext = false;
+      return await this.handleDownloadAs(url, request);
+    }
 
-      const targetExt = isPrint ? 'pdf' : this.normalizeOutputExt(this.fileType);
-      const mediaPayload: Record<string, ArrayBuffer> = {};
-      for (const [k, v] of this.fsMap.entries()) {
-        if (k.startsWith('media/')) {
-          mediaPayload[k] = v.slice().buffer;
-        }
+    return null;
+  }
+
+  private async handleDownloadAs(url: URL, request: Request): Promise<Response> {
+    let cmd: DownloadAsCommand = {};
+    try {
+      cmd = JSON.parse(url.searchParams.get('cmd') || '{}') as DownloadAsCommand;
+    } catch {
+      cmd = {};
+    }
+
+    const chunk = new Uint8Array(await request.arrayBuffer());
+    const saveType = cmd.savetype ?? AscSaveTypes.CompleteAll;
+
+    let shouldFinalize = false;
+    switch (saveType) {
+      case AscSaveTypes.PartStart:
+        this.downloadId = `_${Math.round(Math.random() * 10000)}`;
+        this.downloadParts = [chunk];
+        break;
+      case AscSaveTypes.Part:
+        this.downloadParts.push(chunk);
+        break;
+      case AscSaveTypes.Complete:
+        this.downloadParts.push(chunk);
+        shouldFinalize = true;
+        break;
+      case AscSaveTypes.CompleteAll:
+      default:
+        this.downloadId = `_${Math.round(Math.random() * 10000)}`;
+        this.downloadParts = [chunk];
+        shouldFinalize = true;
+        break;
+    }
+
+    if (!shouldFinalize) {
+      return Response.json({
+        status: 'ok',
+        type: 'save',
+        data: this.downloadId,
+      });
+    }
+
+    const mergedBin = mergeUint8Arrays(this.downloadParts);
+    this.downloadParts = [];
+
+    const requestedExt = cmd.title?.includes('.')
+      ? cmd.title.split('.').pop()?.toLowerCase()
+      : undefined;
+    const isPdf =
+      this.expectPrintNext ||
+      requestedExt === 'pdf' ||
+      cmd.outputformat === 513 ||
+      (cmd.c === 'savefromorigin' && cmd.format === 'pdf');
+    const isPrint = this.expectPrintNext;
+    this.expectPrintNext = false;
+
+    const targetExt = isPdf ? 'pdf' : requestedExt || this.normalizeOutputExt(this.fileType);
+    const mediaPayload: Record<string, ArrayBuffer> = {};
+    for (const [k, v] of this.fsMap.entries()) {
+      if (k.startsWith('media/')) {
+        mediaPayload[k] = v.slice().buffer;
       }
+    }
+
+    let status: 'ok' | 'error' = 'ok';
+    let printUrl: string | undefined;
+
+    try {
       const res = await x2tClient.convert({
         fileName: this.title,
         inputExt: this.fileType,
         outputExt: targetExt,
-        data: rawBin,
+        data: mergedBin,
         media: mediaPayload,
-        direction: isPrint ? 'to-pdf' : 'from-bin',
+        direction: isPdf ? 'to-pdf' : 'from-bin',
       });
 
       if (!res.ok || !res.data) {
-        const errText = res.error || 'x2t 反向导出失败';
-        this.callbacks.onError?.(errText);
-        return Response.json({ error: errText }, { status: 500 });
+        status = 'error';
+        this.callbacks.onError?.(res.error || 'x2t 导出转换失败');
+      } else {
+        const outCopy = res.data.slice(0);
+        if (isPrint) {
+          printUrl = URL.createObjectURL(new Blob([outCopy], { type: 'application/pdf' }));
+        }
+        await this.callbacks.onSaveConverted?.(outCopy, targetExt, isPrint);
       }
-
-      const outCopy = res.data.slice(0);
-      await this.callbacks.onSaveConverted?.(outCopy, targetExt, isPrint);
-
-      const mime = isPrint ? 'application/pdf' : 'application/octet-stream';
-      const downloadUrl = URL.createObjectURL(new Blob([res.data], { type: mime }));
-      return Response.json({
-        end: true,
-        urls: { [this.title]: downloadUrl },
-        fileUrl: downloadUrl,
-      });
+    } catch (err) {
+      status = 'error';
+      this.callbacks.onError?.(err instanceof Error ? err.message : String(err));
     }
 
-    return null;
+    // Notify ONLYOFFICE editor over MockSocket so its Save/Download dialog resolves cleanly
+    setTimeout(() => {
+      this.send({
+        type: 'documentOpen',
+        data: {
+          type: cmd.c || 'save',
+          status,
+          data: printUrl ?? 'data:,',
+          filetype: targetExt,
+        },
+      });
+    }, 60);
+
+    return Response.json({
+      status,
+      type: 'save',
+      data: this.downloadId,
+    });
   }
 
   private normalizeOutputExt(ext: string): string {

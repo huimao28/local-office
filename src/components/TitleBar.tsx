@@ -1,4 +1,5 @@
-import { Moon, Plus, Save, Sun, X } from 'lucide-react';
+import { Moon, Plus, Save, Sparkles, Sun, X } from 'lucide-react';
+import { BRAND } from '@/config/brand';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { DocAppType } from '@/types/office';
 
@@ -21,19 +22,21 @@ export function TitleBar() {
     activeTabId,
     themeMode,
     runtimeStatus,
+    aiDrawerOpen,
     switchTab,
     closeTab,
     createBlankDocument,
     saveActiveDocument,
     toggleThemeMode,
     openBackstage,
+    toggleAiDrawer,
   } = useWorkspaceStore();
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeType: DocAppType = activeTab?.type ?? 'home';
   const markLabel =
     activeType === 'home'
-      ? 'L'
+      ? BRAND.shortMark
       : activeType === 'word'
         ? 'W'
         : activeType === 'excel'
@@ -53,7 +56,7 @@ export function TitleBar() {
       {/* Brand Home Pill */}
       <button
         onClick={() => switchTab('home')}
-        title="返回 LocalOffice 主页"
+        title={`返回 ${BRAND.appName} 主页`}
         className="m3-spring flex shrink-0 items-center gap-2 rounded-full py-1 pr-3 pl-1.5 shadow-xs transition-transform hover:scale-[1.03] active:scale-95 cursor-pointer"
         style={{ backgroundColor: 'var(--md-surface-container-lowest)' }}
       >
@@ -66,7 +69,9 @@ export function TitleBar() {
         >
           {markLabel}
         </span>
-        <span className="hidden text-[13px] font-bold tracking-tight sm:inline">LocalOffice</span>
+        <span className="hidden text-[13px] font-bold tracking-tight sm:inline">
+          {BRAND.appName}
+        </span>
       </button>
 
       {/* Quick Save Pill (visible in editor views) */}
@@ -152,6 +157,23 @@ export function TitleBar() {
 
       {/* Right Status & Theme Controls */}
       <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          onClick={toggleAiDrawer}
+          title="打开端侧离线 AI 助手（Chrome Built-in AI / Gemini Nano）"
+          className="m3-spring flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-semibold shadow-xs transition-all hover:scale-[1.03] active:scale-95"
+          style={{
+            backgroundColor: aiDrawerOpen
+              ? 'var(--md-primary-container)'
+              : 'var(--md-surface-container-lowest)',
+            color: aiDrawerOpen
+              ? 'var(--md-on-primary-container)'
+              : 'var(--md-on-surface-variant)',
+          }}
+        >
+          <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--md-primary)' }} />
+          <span className="hidden sm:inline">端侧 AI</span>
+        </button>
+
         <button
           onClick={() => openBackstage('offline')}
           title="查看纯本地离线引擎与缓存状态"

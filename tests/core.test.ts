@@ -1,8 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBlankDocx, createBlankPptx, createBlankXlsx } from '../src/engine/blankOoxml';
+import { createTemplateBuffer, OFFICE_TEMPLATES } from '../src/engine/templates';
+import { AscSaveTypes, LocalDocumentServer } from '../src/engine/localDocumentServer';
+import { x2tClient } from '../src/engine/x2tClient';
 import { AvsFileType, extensionToAvsFormat, extensionToBinFormat } from '../src/engine/types';
 import { MockSocket } from '../src/engine/mockSocket';
 import { detectDocType } from '../src/services/fileSystem';
+import { probeLocalAiCapabilities } from '../src/services/localAi';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('blankOoxml ZIP generator', () => {
   it('generates valid ZIP headers and required OOXML entries for docx/xlsx/pptx', () => {
@@ -25,6 +33,41 @@ describe('blankOoxml ZIP generator', () => {
       expect(text).toContain('_rels/.rels');
       expect(text).toContain(expectedPart);
     }
+  });
+});
+
+describe('OOXML local templates', () => {
+  it('generates 6 valid OOXML template binaries with real Excel formulas and multi-slide PPTX', () => {
+    expect(OFFICE_TEMPLATES).toHaveLength(6);
+
+    for (const tpl of OFFICE_TEMPLATES) {
+      const buf = createTemplateBuffer(tpl.id);
+      expect(buf).not.toBeNull();
+      const bytes = new Uint8Array(buf!);
+      expect(bytes[0]).toBe(0x50);
+      expect(bytes[1]).toBe(0x4b);
+      expect(bytes[2]).toBe(0x03);
+      expect(bytes[3]).toBe(0x04);
+
+      const text = new TextDecoder().decode(bytes);
+      expect(text).toContain('[Content_Types].xml');
+      expect(text).toContain('_rels/.rels');
+
+      if (tpl.id === 'monthly-budget') {
+        expect(text).toContain('<f>SUM(B2:B6)</f>');
+        expect(text).toContain('<f>B2-C2</f>');
+      }
+      if (tpl.id === 'project-tracker') {
+        expect(text).toContain('<f>AVERAGE(E2:E6)</f>');
+      }
+      if (tpl.id === 'pitch-deck') {
+        expect(text).toContain('ppt/slides/slide1.xml');
+        expect(text).toContain('ppt/slides/slide2.xml');
+        expect(text).toContain('ppt/slides/slide3.xml');
+      }
+    }
+
+    expect(createTemplateBuffer('unknown-template')).toBeNull();
   });
 });
 
@@ -71,5 +114,121 @@ describe('MockSocket in-memory bridge', () => {
     socket.emit('message', { type: 'isSaveLock' });
     expect(receivedOnServer).toEqual([{ type: 'isSaveLock' }]);
     expect(receivedOnClient).toEqual([{ type: 'saveLock', saveLock: false }]);
+  });
+});
+
+describe('LocalDocumentServer chunked downloadas & upload protocol', () => {
+  it('reassembles PartStart -> Part -> Complete chunks, passes media to x2t, and emits documentOpen ack', async () => {
+    vi.useFakeTimers();
+    try {
+      const convertedOutput = new TextEncoder().encode('CONVERTED_DOCX_BYTES').buffer;
+      const convertSpy = vi.spyOn(x2tClient, 'convert').mockResolvedValue({
+        id: 'mock-1',
+        ok: true,
+        data: convertedOutput,
+      });
+
+      const savedPayloads: Array<{ bytes: Uint8Array; ext: string; isPrint: boolean }> = [];
+      const server = new LocalDocumentServer({
+        docKey: 'doc-test-key',
+        title: '测试文档.docx',
+        fileType: 'docx',
+        initialBuffer: new Uint8Array([1, 2, 3]).buffer,
+        skipInitialConvert: true,
+        callbacks: {
+          onSaveConverted: (data, ext, isPrint) => {
+            savedPayloads.push({ bytes: new Uint8Array(data), ext, isPrint });
+          },
+        },
+      });
+
+      const ioFactory = server.getIoFactory();
+      const clientSocket = ioFactory();
+      const wsMessages: Array<Record<string, unknown>> = [];
+      clientSocket.on('message', (payload) => {
+        wsMessages.push(payload as Record<string, unknown>);
+      });
+
+      // 1. Upload an inline image via /upload/<docKey>
+      const uploadReq = new Request('http://localhost/upload/doc-test-key', {
+        method: 'POST',
+        body: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      });
+      const uploadRes = await server.handleRequest(uploadReq);
+      expect(uploadRes).not.toBeNull();
+      const uploadJson = (await uploadRes!.json()) as Record<string, string>;
+      const uploadedMediaKeys = Object.keys(uploadJson);
+      expect(uploadedMediaKeys).toHaveLength(1);
+      expect(uploadedMediaKeys[0]).toMatch(/^media\/image-.*\.png$/);
+
+      // 2. Send 3 chunked /downloadas/<docKey> parts: PartStart -> Part -> Complete
+      const mkCmdUrl = (savetype: number) =>
+        `http://localhost/downloadas/doc-test-key?cmd=${encodeURIComponent(
+          JSON.stringify({ c: 'save', savetype, title: '测试文档.docx' }),
+        )}`;
+
+      const r1 = await server.handleRequest(
+        new Request(mkCmdUrl(AscSaveTypes.PartStart), {
+          method: 'POST',
+          body: new Uint8Array([10, 20]),
+        }),
+      );
+      expect(await r1!.json()).toMatchObject({ status: 'ok', type: 'save' });
+      expect(convertSpy).not.toHaveBeenCalled();
+
+      const r2 = await server.handleRequest(
+        new Request(mkCmdUrl(AscSaveTypes.Part), {
+          method: 'POST',
+          body: new Uint8Array([30, 40]),
+        }),
+      );
+      expect(await r2!.json()).toMatchObject({ status: 'ok', type: 'save' });
+      expect(convertSpy).not.toHaveBeenCalled();
+
+      const r3 = await server.handleRequest(
+        new Request(mkCmdUrl(AscSaveTypes.Complete), {
+          method: 'POST',
+          body: new Uint8Array([50, 60]),
+        }),
+      );
+      expect(await r3!.json()).toMatchObject({ status: 'ok', type: 'save' });
+
+      expect(convertSpy).toHaveBeenCalledTimes(1);
+      const convertArg = convertSpy.mock.calls[0][0];
+      expect(Array.from(new Uint8Array(convertArg.data))).toEqual([10, 20, 30, 40, 50, 60]);
+      expect(convertArg.outputExt).toBe('docx');
+      expect(convertArg.direction).toBe('from-bin');
+      expect(Object.keys(convertArg.media ?? {})).toEqual(uploadedMediaKeys);
+
+      expect(savedPayloads).toHaveLength(1);
+      expect(savedPayloads[0].ext).toBe('docx');
+      expect(savedPayloads[0].isPrint).toBe(false);
+      expect(new TextDecoder().decode(savedPayloads[0].bytes)).toBe('CONVERTED_DOCX_BYTES');
+
+      // 3. Advance timer so WebSocket documentOpen ack arrives
+      vi.advanceTimersByTime(100);
+      expect(wsMessages).toContainEqual({
+        type: 'documentOpen',
+        data: {
+          type: 'save',
+          status: 'ok',
+          data: 'data:,',
+          filetype: 'docx',
+        },
+      });
+
+      server.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Chrome Built-in AI capability probe', () => {
+  it('gracefully reports unavailable in non-browser Node environment', async () => {
+    const report = await probeLocalAiCapabilities();
+    expect(report.supported).toBe(false);
+    expect(report.availability).toBe('unavailable');
+    expect(report.apis.prompt).toBe(false);
   });
 });

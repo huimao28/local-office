@@ -4,6 +4,7 @@ import { HomeHub } from '@/components/HomeHub';
 import { EditorWorkspace } from '@/components/EditorWorkspace';
 import { BackstageModal } from '@/components/BackstageModal';
 import { DragDropOverlay } from '@/components/DragDropOverlay';
+import { OfflineAiDrawer } from '@/components/OfflineAiDrawer';
 import { ToastHost } from '@/components/ToastHost';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { registerPwaFileLaunchConsumer } from '@/services/fileSystem';
@@ -30,6 +31,18 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [saveActiveDocument]);
 
+  // Warn before closing tab/window if any local document has uncommitted edits
+  useEffect(() => {
+    const hasUnsaved = tabs.some((t) => t.dirty);
+    if (!hasUnsaved) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [tabs]);
+
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
 
   return (
@@ -40,6 +53,7 @@ export function App() {
       </main>
       <DragDropOverlay />
       <BackstageModal />
+      <OfflineAiDrawer />
       <ToastHost />
     </div>
   );

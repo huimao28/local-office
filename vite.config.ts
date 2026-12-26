@@ -14,8 +14,8 @@ export default defineConfig({
       includeAssets: ['icons/icon.svg'],
       manifest: {
         id: '/',
-        name: 'LocalOffice',
-        short_name: 'LocalOffice',
+        name: 'Huimao Docs',
+        short_name: 'Huimao Docs',
         description:
           '100% 本地离线开源 Web Office（Word / Excel / PowerPoint / PDF）— Microsoft Office 体验 × Material 3 Expressive',
         start_url: '/',

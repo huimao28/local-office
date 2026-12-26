@@ -1,6 +1,20 @@
 import { useState } from 'react';
-import { ChevronDown, FolderOpen, Plus, Search, ShieldCheck, Type } from 'lucide-react';
+import {
+  ChevronDown,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  Plus,
+  Presentation,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Type,
+} from 'lucide-react';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import { OFFICE_TEMPLATES } from '@/engine/templates';
 import type { EditableDocType } from '@/types/office';
 
 type FilterType = 'all' | EditableDocType;
@@ -9,11 +23,15 @@ export function HomeHub() {
   const {
     tabs,
     recentFiles,
+    opfsDrafts,
     runtimeStatus,
     switchTab,
     createBlankDocument,
+    createFromTemplate,
     openLocalFileViaPicker,
     openRecentFile,
+    recoverOpfsDraft,
+    discardOpfsDraft,
     openBackstage,
   } = useWorkspaceStore();
 
@@ -189,6 +207,80 @@ export function HomeHub() {
           </div>
         )}
 
+        {/* OPFS Unsaved Draft Crash-Recovery Strip */}
+        {opfsDrafts.length > 0 && (
+          <div
+            className="flex flex-col gap-3 rounded-[24px] border p-4 shadow-xs"
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--md-primary-container) 35%, var(--md-surface-container-lowest))',
+              borderColor: 'color-mix(in srgb, var(--md-primary) 28%, var(--md-outline-variant))',
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <RotateCcw className="h-4 w-4" style={{ color: 'var(--md-primary)' }} />
+                <strong className="text-[13.5px] font-bold">
+                  检测到 {opfsDrafts.length} 份未保存的本地草稿（OPFS 崩溃保护）
+                </strong>
+              </div>
+              <span className="text-xs" style={{ color: 'var(--md-on-surface-variant)' }}>
+                所有草稿仅存于本机浏览器私有文件系统
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {opfsDrafts.map((draft) => (
+                <div
+                  key={draft.draftKey}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5"
+                  style={{
+                    backgroundColor: 'var(--md-surface-container-lowest)',
+                    borderColor: 'color-mix(in srgb, var(--md-outline-variant) 55%, transparent)',
+                  }}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-bold">{draft.title}</div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--md-on-surface-variant)' }}>
+                      {(draft.size / 1024).toFixed(1)} KB · 上次自动暂存{' '}
+                      {new Date(draft.updatedAt).toLocaleString('zh-CN', {
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => void recoverOpfsDraft(draft)}
+                      className="m3-spring inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-transform hover:brightness-105 active:scale-95"
+                      style={{
+                        backgroundColor: 'var(--md-primary)',
+                        color: 'var(--md-on-primary)',
+                      }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      恢复继续编辑
+                    </button>
+                    <button
+                      onClick={() => void discardOpfsDraft(draft.draftKey)}
+                      title="丢弃此草稿"
+                      className="m3-spring inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold transition-transform hover:opacity-80 active:scale-95"
+                      style={{
+                        borderColor: 'var(--md-outline-variant)',
+                        color: 'var(--md-on-surface-variant)',
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      丢弃
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Quick Create Strip (Expressive Shapes) */}
         <div>
           <h2 className="mb-3 text-[15px] font-bold">快速新建 / 体验套件</h2>
@@ -283,6 +375,65 @@ export function HomeHub() {
                 </span>
               </div>
             </button>
+          </div>
+        </div>
+
+        {/* 6 Real Local OOXML Templates */}
+        <div>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4" style={{ color: 'var(--md-primary)' }} />
+              <h2 className="text-[15px] font-bold">精选本地模板</h2>
+            </div>
+            <span className="text-xs" style={{ color: 'var(--md-on-surface-variant)' }}>
+              浏览器内置 OOXML 实时生成 · 无需联网下载
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {OFFICE_TEMPLATES.map((tpl) => {
+              const palette =
+                tpl.type === 'word'
+                  ? { bg: 'var(--brand-word-soft)', fg: 'var(--brand-word)', Icon: FileText }
+                  : tpl.type === 'excel'
+                    ? { bg: 'var(--brand-excel-soft)', fg: 'var(--brand-excel)', Icon: FileSpreadsheet }
+                    : { bg: 'var(--brand-ppt-soft)', fg: 'var(--brand-ppt)', Icon: Presentation };
+              const Icon = palette.Icon;
+              return (
+                <button
+                  key={tpl.id}
+                  onClick={() => createFromTemplate(tpl.id)}
+                  className="m3-spring flex cursor-pointer items-start gap-3 rounded-[20px] border p-3.5 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98]"
+                  style={{
+                    backgroundColor: 'var(--md-surface-container-lowest)',
+                    borderColor: 'color-mix(in srgb, var(--md-outline-variant) 55%, transparent)',
+                  }}
+                >
+                  <div
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl"
+                    style={{ backgroundColor: palette.bg, color: palette.fg }}
+                  >
+                    <Icon className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="truncate text-[13.5px] font-bold">{tpl.title}</strong>
+                      <span
+                        className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                        style={{ backgroundColor: palette.bg, color: palette.fg }}
+                      >
+                        .{tpl.extension}
+                      </span>
+                    </div>
+                    <p
+                      className="mt-0.5 line-clamp-2 text-[11.5px] leading-relaxed"
+                      style={{ color: 'var(--md-on-surface-variant)' }}
+                    >
+                      {tpl.description}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
 
