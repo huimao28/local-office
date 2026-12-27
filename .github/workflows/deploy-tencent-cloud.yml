@@ -181,7 +181,6 @@ jobs:
           curl -fSL "https://github.com/cryptpad/onlyoffice-x2t-wasm/releases/download/${X2T_RELEASE}/x2t.zip" -o /tmp/x2t.zip
           unzip -qo /tmp/x2t.zip -d /tmp/vendor/x2t
           rm -f /tmp/x2t.zip
-          find /tmp/vendor/x2t -type f \( -name "*.wasm" -o -name "*.js" \) -exec gzip -k -9 {} \;
 
           echo "==> Extracting ONLYOFFICE ${DS_VERSION} static assets..."
           docker run --name oo-extract --entrypoint /bin/bash "onlyoffice/documentserver:${DS_VERSION}" -c "documentserver-generate-allfonts.sh false"
@@ -198,11 +197,10 @@ jobs:
           cp onlyoffice-skin/themes/*.json \
              /tmp/vendor/onlyoffice/web-apps/apps/common/main/resources/themes/
 
-          echo "==> Pre-compressing ONLYOFFICE assets for 4Mbps gzip_static delivery..."
-          find /tmp/vendor/onlyoffice -type f \( -name "*.js" -o -name "*.css" -o -name "*.json" -o -name "*.svg" \) -size +1024c -exec gzip -k -9 {} +
-
-          echo "${VENDOR_TAG}" > /tmp/vendor/.version
-          du -sh /tmp/vendor/onlyoffice /tmp/vendor/x2t
+          # Remove existing .gz / .map duplicates before packing so we upload a single compact archive
+          find /tmp/vendor -type f \( -name "*.gz" -o -name "*.map" \) -delete
+          tar -C /tmp/vendor -cf - . | gzip -6 > /tmp/vendor.tar.gz
+          ls -lh /tmp/vendor.tar.gz
 
       - name: Sync vendor assets to Tencent Cloud (first run or forced refresh)
         if: steps.remote_check.outputs.need_vendor == 'true'
@@ -210,14 +208,23 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
         run: |
+          set -euo pipefail
           export SSHPASS="${SSH_PASSWORD:-}"
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -p ${TARGET_PORT}"
+          SSH_OPTS="-o StrictHostKeyChecking=no -o ServerAliveInterval=30 -p ${TARGET_PORT}"
+          REMOTE_EXTRACT="
+            set -e
+            mkdir -p ${REMOTE_WEB_ROOT}/vendor
+            find ${REMOTE_WEB_ROOT}/vendor -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+            tar -xzf - -C ${REMOTE_WEB_ROOT}/vendor
+            find ${REMOTE_WEB_ROOT}/vendor -type f \( -name '*.js' -o -name '*.css' -o -name '*.json' -o -name '*.svg' -o -name '*.wasm' \) -size +1024c -exec gzip -k -9 {} +
+            echo '${VENDOR_TAG}' > ${REMOTE_WEB_ROOT}/vendor/.version
+            du -sh ${REMOTE_WEB_ROOT}/vendor
+          "
+          echo "==> Streaming /tmp/vendor.tar.gz directly to Tencent Cloud..."
           if [ "${SSH_AUTH_MODE}" = "key" ]; then
-            rsync -az --delete -e "${SSH_CMD} -i ~/.ssh/id_deploy" \
-              /tmp/vendor/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/vendor/"
+            ssh ${SSH_OPTS} -i ~/.ssh/id_deploy "${TARGET_USER}@${SSH_HOST}" "${REMOTE_EXTRACT}" < /tmp/vendor.tar.gz
           else
-            sshpass -e rsync -az --delete -e "${SSH_CMD}" \
-              /tmp/vendor/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/vendor/"
+            sshpass -e ssh ${SSH_OPTS} "${TARGET_USER}@${SSH_HOST}" "${REMOTE_EXTRACT}" < /tmp/vendor.tar.gz
           fi
 
       - name: Sync LocalOffice PWA bundle & configure Nginx
