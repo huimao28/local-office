@@ -24,6 +24,7 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -199,33 +200,54 @@ jobs:
 
           # Remove existing .gz / .map duplicates before packing so we upload a single compact archive
           find /tmp/vendor -type f \( -name "*.gz" -o -name "*.map" \) -delete
+          # Pre-compress on the runner (fast CPU) so the server only has to extract
+          find /tmp/vendor -type f \( -name '*.js' -o -name '*.css' -o -name '*.json' -o -name '*.svg' -o -name '*.wasm' \) -size +1024c -print0 | xargs -0 -P "$(nproc)" -n 64 gzip -k -9
+          echo '${{ env.VENDOR_TAG }}' > /tmp/vendor/.version
           tar -C /tmp/vendor -cf - . | gzip -6 > /tmp/vendor.tar.gz
           ls -lh /tmp/vendor.tar.gz
 
       - name: Sync vendor assets to Tencent Cloud (first run or forced refresh)
         if: steps.remote_check.outputs.need_vendor == 'true'
+        timeout-minutes: 45
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
         run: |
           set -euo pipefail
           export SSHPASS="${SSH_PASSWORD:-}"
-          SSH_OPTS="-o StrictHostKeyChecking=no -o ServerAliveInterval=30 -p ${TARGET_PORT}"
-          REMOTE_EXTRACT="
-            set -e
-            mkdir -p ${REMOTE_WEB_ROOT}/vendor
-            find ${REMOTE_WEB_ROOT}/vendor -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-            tar -xzf - -C ${REMOTE_WEB_ROOT}/vendor
-            find ${REMOTE_WEB_ROOT}/vendor -type f \( -name '*.js' -o -name '*.css' -o -name '*.json' -o -name '*.svg' -o -name '*.wasm' \) -size +1024c -exec gzip -k -9 {} +
-            echo '${VENDOR_TAG}' > ${REMOTE_WEB_ROOT}/vendor/.version
-            du -sh ${REMOTE_WEB_ROOT}/vendor
-          "
-          echo "==> Streaming /tmp/vendor.tar.gz directly to Tencent Cloud..."
+          SSH_BASE="ssh -o StrictHostKeyChecking=no -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -p ${TARGET_PORT}"
           if [ "${SSH_AUTH_MODE}" = "key" ]; then
-            ssh ${SSH_OPTS} -i ~/.ssh/id_deploy "${TARGET_USER}@${SSH_HOST}" "${REMOTE_EXTRACT}" < /tmp/vendor.tar.gz
+            RSH="${SSH_BASE} -i ~/.ssh/id_deploy"; PREFIX=""
           else
-            sshpass -e ssh ${SSH_OPTS} "${TARGET_USER}@${SSH_HOST}" "${REMOTE_EXTRACT}" < /tmp/vendor.tar.gz
+            RSH="${SSH_BASE}"; PREFIX="sshpass -e"
           fi
+          DEST="${TARGET_USER}@${SSH_HOST}"
+          REMOTE_TAR="${REMOTE_WEB_ROOT}/.vendor-upload.tar.gz"
+
+          echo "==> Uploading vendor archive with resumable rsync ($(du -h /tmp/vendor.tar.gz | cut -f1))..."
+          ok=false
+          for i in 1 2 3 4 5 6; do
+            if ${PREFIX} rsync -a --partial --inplace --timeout=60 --info=progress2 -e "${RSH}" /tmp/vendor.tar.gz "${DEST}:${REMOTE_TAR}"; then
+              ok=true; break
+            fi
+            echo "::warning::rsync attempt ${i} failed, retrying in 10s..."; sleep 10
+          done
+          [ "${ok}" = true ] || { echo "::error::vendor 上传多次失败"; exit 1; }
+
+          LOCAL_SUM=$(sha256sum /tmp/vendor.tar.gz | cut -d' ' -f1)
+          echo "==> Extracting on server (atomic swap)..."
+          ${PREFIX} ${RSH} "${DEST}" "
+            set -e
+            cd ${REMOTE_WEB_ROOT}
+            echo '${LOCAL_SUM}  .vendor-upload.tar.gz' | sha256sum -c -
+            rm -rf vendor.new && mkdir vendor.new
+            tar -xzf .vendor-upload.tar.gz -C vendor.new
+            rm -rf vendor.old
+            [ -d vendor ] && mv vendor vendor.old
+            mv vendor.new vendor
+            rm -rf vendor.old .vendor-upload.tar.gz
+            cat vendor/.version; du -sh vendor
+          "
 
       - name: Sync LocalOffice PWA bundle & configure Nginx
         if: steps.ssh_check.outputs.can_deploy == 'true'
