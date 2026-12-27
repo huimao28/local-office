@@ -84,12 +84,42 @@ export function injectMaterial3SkinIntoIframe(
     doc.documentElement.setAttribute('data-m3-theme', themeMode);
     doc.documentElement.setAttribute('data-m3-app', appType);
 
-    if (!doc.getElementById('local-office-m3-skin')) {
+    // Mirror active M3 Expressive dynamic palette tokens into the iframe
+    const parentStyle = window.getComputedStyle(document.documentElement);
+    const tokenNames = [
+      '--md-primary',
+      '--md-on-primary',
+      '--md-primary-container',
+      '--md-on-primary-container',
+      '--md-surface',
+      '--md-surface-container-lowest',
+      '--md-surface-container-low',
+      '--md-surface-container',
+      '--md-surface-container-high',
+      '--md-surface-container-highest',
+      '--md-on-surface',
+      '--md-on-surface-variant',
+      '--md-outline',
+      '--md-outline-variant',
+      '--canvas-bg',
+    ];
+    for (const name of tokenNames) {
+      const value = parentStyle.getPropertyValue(name).trim();
+      if (value) {
+        doc.documentElement.style.setProperty(name, value);
+      }
+    }
+
+    const skinHref = '/m3-expressive-onlyoffice-skin.css?v=2';
+    const existing = doc.getElementById('local-office-m3-skin') as HTMLLinkElement | null;
+    if (!existing) {
       const link = doc.createElement('link');
       link.id = 'local-office-m3-skin';
       link.rel = 'stylesheet';
-      link.href = '/m3-expressive-onlyoffice-skin.css';
+      link.href = skinHref;
       doc.head.appendChild(link);
+    } else if (!existing.href.includes('v=2')) {
+      existing.href = skinHref;
     }
   } catch {
     // Ignore if iframe is not same-origin yet

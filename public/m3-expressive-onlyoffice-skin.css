@@ -1,81 +1,193 @@
 /* ============================================================================
- * LocalOffice — Material 3 Expressive Skin Override for ONLYOFFICE Web Apps
- * Preserves Microsoft Office Ribbon layout & muscle memory while upgrading
- * visual containment, pill active states, tonal surfaces, and rounded menus.
+ * Huimao Docs — Material 3 Expressive Skin for ONLYOFFICE 9.3 Web Apps
+ * Unifies surface colors with the outer M3 TitleBar, hides duplicate
+ * ONLYOFFICE branding, refines Ribbon tab pill alignment, and softens
+ * comboboxes, buttons, dividers, and menus without breaking Ribbon layout.
  * ============================================================================ */
 
 :root[data-m3-app="word"] {
-  --m3-accent: #185abd;
-  --m3-accent-soft: #d6e4ff;
-  --m3-on-accent-soft: #001b47;
+  --m3-accent: var(--md-primary, #185abd);
+  --m3-accent-soft: var(--md-primary-container, #d6e4ff);
+  --m3-on-accent-soft: var(--md-on-primary-container, #001b47);
 }
 :root[data-m3-app="excel"] {
-  --m3-accent: #107c41;
-  --m3-accent-soft: #c6f3d8;
-  --m3-on-accent-soft: #00210e;
+  --m3-accent: var(--md-primary, #107c41);
+  --m3-accent-soft: var(--md-primary-container, #c6f3d8);
+  --m3-on-accent-soft: var(--md-on-primary-container, #00210e);
 }
 :root[data-m3-app="ppt"] {
-  --m3-accent: #c43e1c;
-  --m3-accent-soft: #ffdad1;
-  --m3-on-accent-soft: #3d0700;
+  --m3-accent: var(--md-primary, #c43e1c);
+  --m3-accent-soft: var(--md-primary-container, #ffdad1);
+  --m3-on-accent-soft: var(--md-on-primary-container, #3d0700);
 }
-:root[data-m3-theme="dark"][data-m3-app="word"] {
-  --m3-accent: #9ec0ff;
-  --m3-accent-soft: #0e4191;
-  --m3-on-accent-soft: #d6e4ff;
-}
-:root[data-m3-theme="dark"][data-m3-app="excel"] {
-  --m3-accent: #7cdca2;
-  --m3-accent-soft: #00522a;
-  --m3-on-accent-soft: #c6f3d8;
-}
-:root[data-m3-theme="dark"][data-m3-app="ppt"] {
-  --m3-accent: #ffb4a1;
-  --m3-accent-soft: #8d2407;
-  --m3-on-accent-soft: #ffdad1;
+:root[data-m3-app="pdf"] {
+  --m3-accent: var(--md-primary, #b3261e);
+  --m3-accent-soft: var(--md-primary-container, #ffdad6);
+  --m3-on-accent-soft: var(--md-on-primary-container, #410002);
 }
 
-/* Expressive Ribbon Tab Pills */
+/* 1. Hide redundant ONLYOFFICE logo inside compact header (outer TitleBar already brands Huimao Docs) */
+.box-logo,
+#header-logo,
+.header-logo,
+.toolbar .logo,
+.ribbons .logo,
+#toolbar .extra .box-logo,
+.compact-header .box-logo {
+  display: none !important;
+  width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+/* 2. Harmonize ONLYOFFICE header & Ribbon surface ladder with outer M3 TitleBar */
+body,
+.main-panel,
+#viewport,
+.workspace-canvas {
+  background-color: var(--canvas-bg) !important;
+}
+
+.toolbar,
+.toolbar .extra,
+.toolbar .box-tabs,
+.ribbons .tabs,
+#toolbar {
+  background-color: var(--md-surface-container) !important;
+  border-color: color-mix(in srgb, var(--md-outline-variant) 55%, transparent) !important;
+}
+
+.toolbar .box-tools,
+.ribbons .ribbons-body,
+.toolbar-panel,
+.statusbar {
+  background-color: var(--md-surface-container-low) !important;
+  border-color: color-mix(in srgb, var(--md-outline-variant) 55%, transparent) !important;
+}
+
+.toolbar .box-tabs {
+  padding-left: 8px !important;
+}
+
+/* 3. Clean, properly aligned Ribbon Tab Pills (fixes vertical overflow & jamming) */
+.toolbar .box-tabs ul,
+.ribbons .tabs ul {
+  display: flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  height: 100% !important;
+}
+
+.toolbar .box-tabs ul li,
+.ribbons .tabs ul li {
+  display: flex !important;
+  align-items: center !important;
+  height: 100% !important;
+  border: none !important;
+  background: transparent !important;
+}
+
+.toolbar .box-tabs ul li a,
 .ribbons .tabs ul li a,
 .toolbar .tabs li a {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 24px !important;
+  line-height: 24px !important;
+  padding: 0 11px !important;
+  margin: 0 !important;
   border-radius: 9999px !important;
-  padding: 4px 12px !important;
+  border: none !important;
+  font-size: 12.5px !important;
+  color: var(--md-on-surface-variant) !important;
   transition:
-    background-color 180ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 160ms cubic-bezier(0.2, 0, 0, 1),
+    color 160ms ease,
     border-radius 220ms cubic-bezier(0.34, 1.48, 0.64, 1) !important;
 }
 
-.ribbons .tabs ul li.active a,
-.toolbar .tabs li.active a {
-  background-color: var(--m3-accent-soft, #d6e4ff) !important;
-  color: var(--m3-on-accent-soft, #001b47) !important;
-  border-radius: 10px !important;
-  font-weight: 700 !important;
+.toolbar .box-tabs ul li a:hover,
+.ribbons .tabs ul li a:hover,
+.toolbar .tabs li a:hover {
+  background-color: color-mix(in srgb, var(--md-on-surface) 8%, transparent) !important;
+  color: var(--md-on-surface) !important;
 }
 
-/* Soft Tonal Containment for Ribbon Buttons & Controls */
+.toolbar .box-tabs ul li.active a,
+.ribbons .tabs ul li.active a,
+.toolbar .tabs li.active a {
+  background-color: var(--m3-accent-soft) !important;
+  color: var(--m3-on-accent-soft) !important;
+  border-radius: 10px !important;
+  font-weight: 700 !important;
+  box-shadow: none !important;
+}
+
+/* Remove ONLYOFFICE default underline bar under active tab */
+.toolbar .box-tabs ul li.active::after,
+.toolbar .box-tabs ul li.active a::after,
+.ribbons .tabs ul li.active::after {
+  display: none !important;
+}
+
+/* 4. Soft Tonal Comboboxes (Font family / Font size) & Ribbon Buttons */
+.combobox,
+.combo-box,
+.toolbar .input-group,
+.ribbons .input-group,
+.input-group-nr {
+  border-radius: 8px !important;
+  background-color: var(--md-surface-container-high) !important;
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 70%, transparent) !important;
+  overflow: hidden !important;
+}
+
+.combobox input,
+.combo-box input,
+.toolbar .input-group input,
+.ribbons .input-group input {
+  background-color: transparent !important;
+  color: var(--md-on-surface) !important;
+  border: none !important;
+}
+
 .ribbons .btn,
 .toolbar .btn,
 .btn-toolbar-default {
-  border-radius: 10px !important;
+  border-radius: 8px !important;
   transition:
-    transform 200ms cubic-bezier(0.34, 1.48, 0.64, 1),
-    background-color 160ms ease !important;
+    transform 180ms cubic-bezier(0.34, 1.48, 0.64, 1),
+    background-color 140ms ease !important;
+}
+
+.ribbons .btn:hover,
+.toolbar .btn:hover,
+.btn-toolbar-default:hover {
+  background-color: color-mix(in srgb, var(--md-on-surface) 9%, transparent) !important;
+}
+
+.ribbons .btn.active,
+.toolbar .btn.active,
+.btn-toolbar-default.active {
+  background-color: color-mix(in srgb, var(--m3-accent-soft) 75%, transparent) !important;
 }
 
 .ribbons .btn:active,
 .toolbar .btn:active {
-  transform: scale(0.94);
+  transform: scale(0.95);
 }
 
-/* Elevated Rounded Dropdowns, Menus, and Dialogs */
+/* 5. Elevated Rounded Dropdowns, Menus, and Dialogs */
 .dropdown-menu,
 .menu-panel,
 .modals-container .modal,
-.window-dialog {
-  border-radius: 18px !important;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16) !important;
-  overflow: hidden;
+.window-dialog,
+.popover {
+  border-radius: 16px !important;
+  background-color: var(--md-surface-container-low) !important;
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent) !important;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22) !important;
 }
 
 .dropdown-menu li > a,
@@ -84,8 +196,9 @@
   margin: 2px 6px !important;
 }
 
-/* Soften harsh 1px dividers */
+/* 6. Soften harsh vertical dividers */
 .ribbons .separator,
-.toolbar .separator {
-  opacity: 0.35 !important;
+.toolbar .separator,
+.separator.short {
+  opacity: 0.28 !important;
 }

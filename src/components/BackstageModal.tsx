@@ -233,7 +233,9 @@ export function BackstageModal() {
                       ? `已授权读取 ${localFonts.familyCount} 套本机字体`
                       : localFonts.supported
                         ? '支持 Local Font Access API（点击授权读取本机字体）'
-                        : '当前浏览器不支持 Local Font Access API'}
+                        : typeof window !== 'undefined' && !window.isSecureContext
+                          ? '当前为非 HTTPS (http://) 访问，浏览器已暂时隐藏本机字体 API（上线 https://huimaodocs.com 后自动解锁）'
+                          : '当前浏览器不支持 Local Font Access API'}
                   </span>
                 </div>
                 {localFonts.supported && (

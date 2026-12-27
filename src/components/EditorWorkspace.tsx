@@ -155,6 +155,12 @@ function OnlyOfficeRealHost({
               autosave: true,
               compactHeader: true,
               toolbarNoTabs: false,
+              about: false,
+              help: false,
+              feedback: false,
+              logo: {
+                visible: false,
+              },
             },
           },
           events: {
