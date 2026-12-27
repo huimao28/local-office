@@ -164,6 +164,9 @@ jobs:
           cp onlyoffice-skin/themes/*.json \
              /tmp/vendor/onlyoffice/web-apps/apps/common/main/resources/themes/
 
+          echo "==> Pre-compressing ONLYOFFICE assets for 4Mbps gzip_static delivery..."
+          find /tmp/vendor/onlyoffice -type f \( -name "*.js" -o -name "*.css" -o -name "*.json" -o -name "*.svg" \) -size +1024c -exec gzip -k -9 {} +
+
           echo "${VENDOR_TAG}" > /tmp/vendor/.version
           du -sh /tmp/vendor/onlyoffice /tmp/vendor/x2t
 
