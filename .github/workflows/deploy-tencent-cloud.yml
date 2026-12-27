@@ -302,6 +302,15 @@ jobs:
               fi
             fi
 
+            if command -v ufw >/dev/null 2>&1 && \${SUDO} ufw status 2>/dev/null | grep -q 'Status: active'; then
+              \${SUDO} ufw allow ${WEB_PORT}/tcp >/dev/null 2>&1 || true
+            fi
+
+            echo '--- Listening Ports ---'
+            \${SUDO} ss -tlnp | grep -E ':(80|443|${WEB_PORT})\\b' || true
+            echo '--- Nginx vhosts ---'
+            ls -la /etc/nginx/conf.d/ /etc/nginx/sites-enabled/ 2>/dev/null || true
+
             if [ \"${USE_DOMAIN}\" = 'true' ]; then
               curl -fsS -I -H \"Host: ${DEPLOY_DOMAIN}\" http://127.0.0.1:80/ | head -n 5 || true
             else
@@ -325,8 +334,13 @@ jobs:
               "${TARGET_USER}@${SSH_HOST}" "${REMOTE_SCRIPT}"
           fi
 
+          echo "--- External Public HTTP Probe ---"
           if [ -n "${DEPLOY_DOMAIN}" ]; then
+            curl -sS -I --max-time 10 "https://${DEPLOY_DOMAIN}/" | head -n 10 || true
             echo "✅ 部署成功！请访问：https://${DEPLOY_DOMAIN}"
           else
+            curl -sS -i --max-time 10 "http://${SSH_HOST}:${WEB_PORT}/" | head -n 15 || true
+            curl -sS -I --max-time 10 "http://${SSH_HOST}:${WEB_PORT}/vendor/onlyoffice/web-apps/apps/api/documents/api.js" | head -n 8 || true
+            curl -sS -I --max-time 10 "http://${SSH_HOST}:${WEB_PORT}/vendor/x2t/x2t.js" | head -n 8 || true
             echo "✅ 部署成功！请在腾讯云防火墙放行 TCP ${WEB_PORT} 端口后访问：http://${SSH_HOST}:${WEB_PORT}"
           fi
