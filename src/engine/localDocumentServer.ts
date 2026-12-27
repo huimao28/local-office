@@ -87,6 +87,38 @@ export class LocalDocumentServer {
       socket.server.on('message', (msg: unknown) => {
         void this.handleSocketMessage(msg as Record<string, unknown>);
       });
+
+      const buildVersion =
+        (typeof window !== 'undefined' &&
+          (window as unknown as { DocsAPI?: { DocEditor?: { version?: () => string } } })
+            .DocsAPI?.DocEditor?.version?.()) ||
+        '9.3.1';
+
+      this.send({
+        maxPayload: 100000000,
+        pingInterval: 25000,
+        pingTimeout: 20000,
+        sid: this.sessionId,
+        upgrades: [],
+      });
+
+      this.send({
+        type: 'license',
+        license: {
+          type: 3,
+          buildNumber: 1,
+          buildVersion,
+          light: false,
+          mode: 0,
+          rights: 1,
+          protectionSupport: true,
+          isAnonymousSupport: true,
+          liveViewerSupport: true,
+          branding: false,
+          customization: true,
+          advancedApi: false,
+        },
+      });
     });
   }
 

@@ -11,21 +11,22 @@ import {
 interface EmscriptenFS {
   mkdir(path: string): void;
   writeFile(path: string, data: string | Uint8Array): void;
-  readFile(path: string, opts: { encoding: 'binary' }): Uint8Array;
+  readFile(path: string, opts?: { encoding?: 'binary' }): Uint8Array;
   readdir(path: string): string[];
   unlink(path: string): void;
   analyzePath(path: string): { exists: boolean };
 }
 
 interface X2tModule {
+  calledRun?: boolean;
   onRuntimeInitialized?: () => void;
   FS: EmscriptenFS;
   ccall: (
     ident: string,
-    returnType: string | null,
+    returnType: string | string[] | null,
     argTypes: string[],
     args: unknown[],
-  ) => number;
+  ) => unknown;
 }
 
 type WorkerInitMessage = { type: 'init'; baseUrl: string };
@@ -42,40 +43,43 @@ async function ensureX2tInitialized(): Promise<X2tModule> {
       const normalized = x2tBaseUrl.endsWith('/') ? x2tBaseUrl : `${x2tBaseUrl}/`;
       const scriptUrl = `${normalized}x2t.js`;
 
-      // Emscripten glue uses locateFile / __filename to locate x2t.wasm
+      // Emscripten x2t.js uses __filename to resolve x2t.wasm in the same folder
       Object.assign(self, {
         __filename: normalized,
-        Module: {
-          locateFile: (file: string) => `${normalized}${file}`,
-        },
       });
 
-      const resp = await fetch(scriptUrl);
-      if (!resp.ok) {
-        throw new Error(`无法加载 x2t-wasm 引擎 (${resp.status})，请先执行 runtime 资产构建或 Docker 部署`);
-      }
-      const scriptText = await resp.text();
-      // Evaluate Emscripten glue inside worker scope (works in both classic and ES module workers)
-      (0, eval)(scriptText);
+      importScripts(scriptUrl);
 
       const mod = (self as unknown as { Module?: X2tModule }).Module;
       if (!mod) throw new Error('x2t Module 初始化失败');
 
-      await new Promise<void>((resolve) => {
-        if (mod.FS) {
-          resolve();
-        } else {
-          mod.onRuntimeInitialized = () => resolve();
-        }
-      });
+      if (!mod.calledRun) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(
+            () => reject(new Error('x2t-wasm 运行时初始化超时，请刷新重试')),
+            90_000,
+          );
+          mod.onRuntimeInitialized = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      }
 
       for (const dir of ['/working', '/working/media', '/working/fonts', '/working/themes']) {
-        if (!mod.FS.analyzePath(dir).exists) {
-          mod.FS.mkdir(dir);
+        try {
+          if (!mod.FS.analyzePath(dir).exists) {
+            mod.FS.mkdir(dir);
+          }
+        } catch {
+          // Directory already exists
         }
       }
       x2tModule = mod;
-    })();
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
   }
   await initPromise;
   if (!x2tModule) throw new Error('x2t-wasm 未就绪');
@@ -138,11 +142,14 @@ async function runConvert(req: X2tConvertRequest): Promise<X2tConvertResponse> {
 
   const xmlPath = '/working/params.xml';
   clearMedia(fs);
+  safeUnlink(fs, fileTo);
   fs.writeFile(xmlPath, xml);
   fs.writeFile(fileFrom, new Uint8Array(req.data));
   if (req.media) {
     for (const [relPath, buf] of Object.entries(req.media)) {
-      const normalized = relPath.startsWith('media/') ? `/working/${relPath}` : `/working/media/${relPath}`;
+      const normalized = relPath.startsWith('media/')
+        ? `/working/${relPath}`
+        : `/working/media/${relPath}`;
       try {
         fs.writeFile(normalized, new Uint8Array(buf));
       } catch {
@@ -152,12 +159,21 @@ async function runConvert(req: X2tConvertRequest): Promise<X2tConvertResponse> {
   }
 
   try {
-    const exitCode = mod.ccall('main1', 'number', ['string'], [xmlPath]);
-    if (exitCode !== 0) {
-      return { id: req.id, ok: false, error: `x2t 转换失败，退出码: ${exitCode}` };
+    try {
+      mod.ccall('main1', 'number', ['string'], [xmlPath]);
+    } catch (ccallErr) {
+      console.error('[x2t.worker] ccall error:', ccallErr);
+    }
+
+    if (!fs.analyzePath(fileTo).exists) {
+      return { id: req.id, ok: false, error: `x2t 未能生成输出文件 (${fileTo})` };
     }
 
     const outBytes = fs.readFile(fileTo, { encoding: 'binary' });
+    if (!outBytes || outBytes.byteLength === 0) {
+      return { id: req.id, ok: false, error: `x2t 输出文件为空 (${fileTo})` };
+    }
+
     const outCopy = new Uint8Array(outBytes.byteLength);
     outCopy.set(outBytes);
 
@@ -188,6 +204,10 @@ self.onmessage = async (event: MessageEvent<WorkerInitMessage | WorkerConvertMes
   const msg = event.data;
   if (msg.type === 'init') {
     x2tBaseUrl = msg.baseUrl;
+    // Pre-warm x2t-wasm immediately on worker init
+    ensureX2tInitialized().catch((err) => {
+      console.error('[x2t.worker] pre-warm failed:', err);
+    });
     return;
   }
   if (msg.type === 'convert') {

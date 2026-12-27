@@ -97,7 +97,7 @@ export default defineConfig({
     },
   },
   worker: {
-    format: 'es',
+    format: 'iife',
   },
   server: {
     port: 5173,

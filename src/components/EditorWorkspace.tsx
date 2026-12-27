@@ -59,8 +59,13 @@ function OnlyOfficeRealHost({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const forceSaveAsRef = useRef(false);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+
   const [status, setStatus] = useState<'converting' | 'ready' | 'error'>('converting');
+  const [stageText, setStageText] = useState<string>('正在加载 ONLYOFFICE 9.3 接口...');
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [retryCount, setRetryCount] = useState(0);
   const { showToast, markTabDirty, persistConvertedBytes, registerLiveSaveTrigger } =
     useWorkspaceStore();
 
@@ -68,41 +73,50 @@ function OnlyOfficeRealHost({
     let disposed = false;
     let editorInstance: { destroyEditor?: () => void } | null = null;
     let server: LocalDocumentServer | null = null;
-    const docKey = `${tab.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${tab.lastModified ?? Date.now()}`;
-    const containerId = `oo-editor-${tab.id}`;
+    const currentTab = tabRef.current;
+    const docKey = `${currentTab.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${Date.now()}`;
+    const containerId = `oo-editor-${currentTab.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
     async function boot() {
       try {
         setStatus('converting');
+        setErrorMsg('');
+        setStageText('正在加载 ONLYOFFICE 9.3 接口脚本...');
         await loadOnlyOfficeApiScript();
+        if (disposed) return;
 
         const initialBuffer =
-          tab.buffer && tab.buffer.byteLength > 0
-            ? tab.buffer
-            : createBlankOfficeBuffer(tab.type as EditableDocType);
+          currentTab.buffer && currentTab.buffer.byteLength > 0
+            ? currentTab.buffer
+            : createBlankOfficeBuffer(currentTab.type as EditableDocType);
 
         if (!initialBuffer) {
           throw new Error('缺少初始文档数据，请打开本地文件或新建 Word/Excel/PowerPoint');
         }
 
+        setStageText(`正在使用本机 x2t-wasm 解析 ${currentTab.title}...`);
+
         server = new LocalDocumentServer({
           docKey,
-          title: tab.title,
-          fileType: tab.extension || 'docx',
+          title: currentTab.title,
+          fileType: currentTab.extension || 'docx',
           initialBuffer,
           callbacks: {
             onDirtyChange: (dirty) => {
-              void markTabDirty(tab.id, dirty);
+              void markTabDirty(currentTab.id, dirty);
             },
             onSaveConverted: async (bytes, ext, isPrint) => {
               if (isPrint) return;
               const saveAs = forceSaveAsRef.current;
               forceSaveAsRef.current = false;
-              await persistConvertedBytes(tab.id, bytes, ext, saveAs);
+              await persistConvertedBytes(currentTab.id, bytes, ext, saveAs);
             },
             onError: (msg) => {
-              setErrorMsg(msg);
-              showToast(msg);
+              if (!disposed) {
+                setStatus('error');
+                setErrorMsg(msg);
+                showToast(msg);
+              }
             },
           },
         });
@@ -110,7 +124,8 @@ function OnlyOfficeRealHost({
         if (disposed || !hostRef.current || !window.DocsAPI) return;
         hostRef.current.innerHTML = `<div id="${containerId}" style="width:100%;height:100%;"></div>`;
 
-        const docType = mapToOnlyOfficeDocType(tab.type as EditableDocType);
+        const docType = mapToOnlyOfficeDocType(currentTab.type as EditableDocType);
+        setStageText('正在启动 ONLYOFFICE 9.3 本地编辑器...');
 
         editorInstance = new window.DocsAPI.DocEditor(containerId, {
           documentType: docType,
@@ -118,10 +133,10 @@ function OnlyOfficeRealHost({
           width: '100%',
           height: '100%',
           document: {
-            title: tab.title,
-            fileType: tab.extension || 'docx',
+            title: currentTab.title,
+            fileType: currentTab.extension || 'docx',
             key: docKey,
-            url: `${window.location.origin}/local/${docKey}/${encodeURIComponent(tab.title)}`,
+            url: `${window.location.origin}/local/${docKey}/${encodeURIComponent(currentTab.title)}`,
             permissions: {
               edit: true,
               download: true,
@@ -136,7 +151,7 @@ function OnlyOfficeRealHost({
             coEditing: { mode: 'fast', change: false },
             user: { id: 'local-user', name: '本地用户' },
             customization: {
-              uiTheme: themeMode === 'dark' ? 'theme-m3-dark' : 'theme-m3-light',
+              uiTheme: themeMode === 'dark' ? 'theme-dark' : 'theme-light',
               autosave: true,
               compactHeader: true,
               toolbarNoTabs: false,
@@ -145,9 +160,9 @@ function OnlyOfficeRealHost({
           events: {
             onAppReady: () => {
               if (disposed || !server) return;
-              const iframe = hostRef.current?.querySelector<HTMLIFrameElement>(
-                'iframe[name="frameEditor"]',
-              );
+              const iframe =
+                hostRef.current?.querySelector<HTMLIFrameElement>('iframe[name="frameEditor"]') ??
+                document.querySelector<HTMLIFrameElement>('iframe[name="frameEditor"]');
               const win = iframe?.contentWindow as OnlyOfficeIframeWindow | null;
               if (iframe && win) {
                 const activeServer = server;
@@ -162,7 +177,10 @@ function OnlyOfficeRealHost({
                   fetch: fetchProxy,
                 });
 
-                injectMaterial3SkinIntoIframe(iframe, themeMode, tab.type as EditableDocType);
+                injectMaterial3SkinIntoIframe(iframe, themeMode, currentTab.type as EditableDocType);
+
+                // Let ONLYOFFICE's native iframe UI/progress take over once connected
+                setStatus('ready');
 
                 // Wire Ctrl+S / TitleBar Save directly into ONLYOFFICE serialization -> x2t-wasm -> Disk
                 registerLiveSaveTrigger((forceSaveAs: boolean) => {
@@ -186,7 +204,16 @@ function OnlyOfficeRealHost({
               if (!disposed) setStatus('ready');
             },
             onDocumentStateChange: (e: { data?: boolean }) => {
-              if (e?.data) void markTabDirty(tab.id, true);
+              if (e?.data) void markTabDirty(currentTab.id, true);
+            },
+            onError: (e: { data?: { errorDescription?: string; errorCode?: number } }) => {
+              if (!disposed) {
+                const desc =
+                  e?.data?.errorDescription ||
+                  (e?.data?.errorCode ? `ONLYOFFICE 错误码 ${e.data.errorCode}` : '编辑器初始化异常');
+                setStatus('error');
+                setErrorMsg(desc);
+              }
             },
           },
         });
@@ -208,12 +235,8 @@ function OnlyOfficeRealHost({
     };
   }, [
     tab.id,
-    tab.title,
-    tab.extension,
-    tab.type,
-    tab.buffer,
-    tab.lastModified,
     themeMode,
+    retryCount,
     showToast,
     markTabDirty,
     persistConvertedBytes,
@@ -221,23 +244,45 @@ function OnlyOfficeRealHost({
   ]);
 
   return (
-    <div className="relative flex flex-1 flex-col" style={{ minHeight: 'calc(100vh - 50px)' }}>
+    <div
+      className="relative flex w-full flex-col overflow-hidden"
+      style={{ height: 'calc(100dvh - 50px)' }}
+    >
       {status === 'converting' && (
         <div
-          className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3"
+          className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 px-6 text-center"
           style={{ backgroundColor: 'var(--md-surface)' }}
         >
           <div
             className="h-10 w-10 animate-spin rounded-full border-4 border-t-transparent"
-            style={{ borderColor: 'var(--md-primary-container)', borderTopColor: 'var(--md-primary)' }}
+            style={{
+              borderColor: 'var(--md-primary-container)',
+              borderTopColor: 'var(--md-primary)',
+            }}
           />
-          <p className="text-sm font-semibold">正在使用本机 x2t-wasm 解析 {tab.title}...</p>
+          <p className="text-sm font-semibold">{stageText}</p>
+          <p className="text-xs opacity-65">
+            首次加载需下载本机离线引擎（约 15–30 秒），之后由浏览器缓存秒开
+          </p>
         </div>
       )}
       {status === 'error' && (
-        <div className="p-8 text-center">
-          <p className="mb-2 text-base font-bold text-red-600">ONLYOFFICE 本地运行时加载失败</p>
-          <p className="text-sm opacity-80">{errorMsg}</p>
+        <div
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 p-8 text-center"
+          style={{ backgroundColor: 'var(--md-surface)' }}
+        >
+          <p className="text-base font-bold text-red-600">ONLYOFFICE 本地运行时加载失败</p>
+          <p className="max-w-md text-sm opacity-80">{errorMsg}</p>
+          <button
+            onClick={() => setRetryCount((n) => n + 1)}
+            className="m3-spring cursor-pointer rounded-full px-5 py-2 text-xs font-bold"
+            style={{
+              backgroundColor: 'var(--md-primary)',
+              color: 'var(--md-on-primary)',
+            }}
+          >
+            重新加载编辑器
+          </button>
         </div>
       )}
       <div ref={hostRef} className="h-full w-full flex-1" />

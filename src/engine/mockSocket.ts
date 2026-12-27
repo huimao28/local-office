@@ -102,10 +102,10 @@ export class MockSocket {
     this.connected = true;
     this.disconnected = false;
     this.id = `local-${Math.random().toString(36).slice(2, 12)}`;
-    queueMicrotask(() => {
-      this.onConnectHook?.(this);
+    setTimeout(() => {
       this.clientEmitter.emit('connect');
-    });
+      this.onConnectHook?.(this);
+    }, 0);
     return this;
   }
 

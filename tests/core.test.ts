@@ -115,7 +115,7 @@ describe('MockSocket in-memory bridge', () => {
       receivedOnClient.push(payload);
     });
 
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 10));
     expect(connected).toBe(true);
 
     socket.emit('message', { type: 'isSaveLock' });

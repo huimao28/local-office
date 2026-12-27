@@ -9,9 +9,7 @@ class X2tConverterClient {
 
   private ensureWorker(): Worker {
     if (!this.worker) {
-      this.worker = new Worker(new URL('./x2t.worker.ts', import.meta.url), {
-        type: 'module',
-      });
+      this.worker = new Worker(new URL('./x2t.worker.ts', import.meta.url));
       const baseUrl = import.meta.env.VITE_X2T_BASE_URL || '/vendor/x2t';
       const absoluteBase = baseUrl.startsWith('http')
         ? baseUrl
