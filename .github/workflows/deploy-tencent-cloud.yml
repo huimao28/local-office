@@ -153,11 +153,13 @@ jobs:
 
           echo "==> Extracting ONLYOFFICE ${DS_VERSION} static assets..."
           docker run --name oo-extract --entrypoint /bin/bash "onlyoffice/documentserver:${DS_VERSION}" -c "documentserver-generate-allfonts.sh false"
-          docker cp oo-extract:/var/www/onlyoffice/documentserver/fonts         /tmp/vendor/onlyoffice/fonts
-          docker cp oo-extract:/var/www/onlyoffice/documentserver/sdkjs         /tmp/vendor/onlyoffice/sdkjs
-          docker cp oo-extract:/var/www/onlyoffice/documentserver/web-apps      /tmp/vendor/onlyoffice/web-apps
-          docker cp oo-extract:/var/www/onlyoffice/documentserver/sdkjs-plugins /tmp/vendor/onlyoffice/sdkjs-plugins
+          sudo docker cp oo-extract:/var/www/onlyoffice/documentserver/fonts         /tmp/vendor/onlyoffice/fonts
+          sudo docker cp oo-extract:/var/www/onlyoffice/documentserver/sdkjs         /tmp/vendor/onlyoffice/sdkjs
+          sudo docker cp oo-extract:/var/www/onlyoffice/documentserver/web-apps      /tmp/vendor/onlyoffice/web-apps
+          sudo docker cp oo-extract:/var/www/onlyoffice/documentserver/sdkjs-plugins /tmp/vendor/onlyoffice/sdkjs-plugins
           docker rm -f oo-extract
+          sudo chown -R "$(id -u):$(id -g)" /tmp/vendor/onlyoffice
+          chmod -R u+rwX,go+rX /tmp/vendor/onlyoffice
 
           cp /tmp/vendor/onlyoffice/web-apps/apps/api/documents/api.js.tpl \
              /tmp/vendor/onlyoffice/web-apps/apps/api/documents/api.js
