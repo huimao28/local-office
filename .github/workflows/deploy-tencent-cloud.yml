@@ -98,17 +98,49 @@ jobs:
           SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
+          set -euo pipefail
           PORT="${TARGET_PORT}"
-          USER_NAME="${TARGET_USER}"
           WEB_PORT="${DEPLOY_PORT:-8080}"
           echo "WEB_PORT=${WEB_PORT}" >> "$GITHUB_ENV"
 
-          SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=15 -p ${PORT}"
+          export SSHPASS="${SSH_PASSWORD:-}"
+          SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=15 -o ServerAliveInterval=30 -p ${PORT}"
+
+          test_ssh_user() {
+            local candidate="$1"
+            if [ "${SSH_AUTH_MODE}" = "key" ]; then
+              ssh ${SSH_OPTS} -o BatchMode=yes -i ~/.ssh/id_deploy "${candidate}@${SSH_HOST}" "echo OK" >/dev/null 2>&1
+            else
+              sshpass -e ssh ${SSH_OPTS} -o NumberOfPasswordPrompts=1 "${candidate}@${SSH_HOST}" "echo OK" >/dev/null 2>&1
+            fi
+          }
+
+          MATCHED_USER=""
+          TRIED_USERS=""
+          for candidate in "${TARGET_USER}" "lighthouse" "ubuntu" "root"; do
+            [ -z "${candidate}" ] && continue
+            case " ${TRIED_USERS} " in *" ${candidate} "*) continue ;; esac
+            TRIED_USERS="${TRIED_USERS} ${candidate}"
+            if test_ssh_user "${candidate}"; then
+              MATCHED_USER="${candidate}"
+              break
+            fi
+          done
+
+          if [ -z "${MATCHED_USER}" ]; then
+            echo "::error::SSH 登录失败（已尝试用户:${TRIED_USERS}）。请确认腾讯云服务器登录密码正确，且服务器已开启密码登录（或改用 SSH_PRIVATE_KEY）。"
+            exit 1
+          fi
+
+          echo "SSH verified successfully."
+          USER_NAME="${MATCHED_USER}"
+          echo "TARGET_USER=${USER_NAME}" >> "$GITHUB_ENV"
+
           run_ssh() {
             if [ "${SSH_AUTH_MODE}" = "key" ]; then
               ssh ${SSH_OPTS} -i ~/.ssh/id_deploy "${USER_NAME}@${SSH_HOST}" "$@"
             else
-              sshpass -p "${SSH_PASSWORD}" ssh ${SSH_OPTS} "${USER_NAME}@${SSH_HOST}" "$@"
+              sshpass -e ssh ${SSH_OPTS} "${USER_NAME}@${SSH_HOST}" "$@"
             fi
           }
 
@@ -178,12 +210,13 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
         run: |
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -p ${TARGET_PORT}"
+          export SSHPASS="${SSH_PASSWORD:-}"
+          SSH_CMD="ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -p ${TARGET_PORT}"
           if [ "${SSH_AUTH_MODE}" = "key" ]; then
             rsync -az --delete -e "${SSH_CMD} -i ~/.ssh/id_deploy" \
               /tmp/vendor/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/vendor/"
           else
-            sshpass -p "${SSH_PASSWORD}" rsync -az --delete -e "${SSH_CMD}" \
+            sshpass -e rsync -az --delete -e "${SSH_CMD}" \
               /tmp/vendor/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/vendor/"
           fi
 
@@ -194,7 +227,8 @@ jobs:
           SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
           DEPLOY_DOMAIN: ${{ secrets.DEPLOY_DOMAIN }}
         run: |
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -p ${TARGET_PORT}"
+          export SSHPASS="${SSH_PASSWORD:-}"
+          SSH_CMD="ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -p ${TARGET_PORT}"
           if [ -n "${DEPLOY_DOMAIN}" ]; then
             sed "s/__DEPLOY_DOMAIN__/${DEPLOY_DOMAIN}/g" deploy/nginx-tencent-domain.conf > /tmp/local-office.nginx.conf
             USE_DOMAIN="true"
@@ -254,11 +288,11 @@ jobs:
             ssh -o StrictHostKeyChecking=no -p "${TARGET_PORT}" -i ~/.ssh/id_deploy \
               "${TARGET_USER}@${SSH_HOST}" "${REMOTE_SCRIPT}"
           else
-            sshpass -p "${SSH_PASSWORD}" rsync -az --delete --exclude='vendor/' -e "${SSH_CMD}" \
+            sshpass -e rsync -az --delete --exclude='vendor/' -e "${SSH_CMD}" \
               dist/ "${TARGET_USER}@${SSH_HOST}:${REMOTE_WEB_ROOT}/"
-            sshpass -p "${SSH_PASSWORD}" scp -o StrictHostKeyChecking=no -P "${TARGET_PORT}" \
+            sshpass -e scp -o StrictHostKeyChecking=no -P "${TARGET_PORT}" \
               /tmp/local-office.nginx.conf "${TARGET_USER}@${SSH_HOST}:/tmp/local-office.nginx.conf"
-            sshpass -p "${SSH_PASSWORD}" ssh -o StrictHostKeyChecking=no -p "${TARGET_PORT}" \
+            sshpass -e ssh -o StrictHostKeyChecking=no -p "${TARGET_PORT}" \
               "${TARGET_USER}@${SSH_HOST}" "${REMOTE_SCRIPT}"
           fi
 
