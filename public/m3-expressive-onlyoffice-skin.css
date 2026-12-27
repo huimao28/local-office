@@ -69,9 +69,12 @@ body,
   padding-left: 8px !important;
 }
 
-/* 3. Clean, properly aligned Ribbon Tab Pills (fixes vertical overflow & jamming) */
+/* 3. Clean, properly aligned Ribbon Tab Pills (strip native li.active rectangular frame completely) */
 .toolbar .box-tabs ul,
-.ribbons .tabs ul {
+.toolbar .tabs,
+.ribbons .tabs,
+.ribbons .tabs ul,
+ul.tabs {
   display: flex !important;
   align-items: center !important;
   gap: 2px !important;
@@ -79,17 +82,50 @@ body,
 }
 
 .toolbar .box-tabs ul li,
-.ribbons .tabs ul li {
+.toolbar .tabs li,
+.toolbar .tabs li.active,
+.ribbons .tabs li,
+.ribbons .tabs li.active,
+.ribbons .tabs ul li,
+.ribbons .tabs ul li.active,
+ul.tabs > li,
+ul.tabs > li.active {
   display: flex !important;
   align-items: center !important;
   height: 100% !important;
+  border: none !important;
+  border-color: transparent !important;
+  outline: none !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.toolbar .box-tabs ul li::before,
+.toolbar .box-tabs ul li::after,
+.toolbar .tabs li::before,
+.toolbar .tabs li::after,
+.ribbons .tabs li::before,
+.ribbons .tabs li::after,
+.ribbons .tabs ul li::before,
+.ribbons .tabs ul li::after,
+ul.tabs > li::before,
+ul.tabs > li::after,
+.toolbar .tabs li a::before,
+.toolbar .tabs li a::after,
+.ribbons .tabs li a::before,
+.ribbons .tabs li a::after {
+  display: none !important;
+  content: none !important;
   border: none !important;
   background: transparent !important;
 }
 
 .toolbar .box-tabs ul li a,
+.toolbar .tabs li a,
+.ribbons .tabs li a,
 .ribbons .tabs ul li a,
-.toolbar .tabs li a {
+ul.tabs > li > a {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -99,6 +135,9 @@ body,
   margin: 0 !important;
   border-radius: 9999px !important;
   border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
   font-size: 12.5px !important;
   color: var(--md-on-surface-variant) !important;
   transition:
@@ -108,27 +147,25 @@ body,
 }
 
 .toolbar .box-tabs ul li a:hover,
+.toolbar .tabs li a:hover,
+.ribbons .tabs li a:hover,
 .ribbons .tabs ul li a:hover,
-.toolbar .tabs li a:hover {
+ul.tabs > li > a:hover {
   background-color: color-mix(in srgb, var(--md-on-surface) 8%, transparent) !important;
   color: var(--md-on-surface) !important;
 }
 
 .toolbar .box-tabs ul li.active a,
+.toolbar .tabs li.active a,
+.ribbons .tabs li.active a,
 .ribbons .tabs ul li.active a,
-.toolbar .tabs li.active a {
+ul.tabs > li.active > a {
   background-color: var(--m3-accent-soft) !important;
   color: var(--m3-on-accent-soft) !important;
   border-radius: 10px !important;
+  border: none !important;
   font-weight: 700 !important;
   box-shadow: none !important;
-}
-
-/* Remove ONLYOFFICE default underline bar under active tab */
-.toolbar .box-tabs ul li.active::after,
-.toolbar .box-tabs ul li.active a::after,
-.ribbons .tabs ul li.active::after {
-  display: none !important;
 }
 
 /* 4. Soft Tonal Comboboxes (Font family / Font size) & Ribbon Buttons */
