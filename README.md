@@ -1,4 +1,4 @@
-# LocalOffice
+# Huimao Docs
 
 > **100% 本地离线运行的开源 Web Office 全家桶（Word / Excel / PowerPoint / PDF）**
 > 高度贴合 **Microsoft Office** 功能与 Ribbon 布局，融合 **Material 3 Expressive** 现代动态视觉，专为 **Googlebook、Chromebook 及全平台 Chromium 桌面浏览器** 打造。
@@ -7,19 +7,19 @@
 
 - **零后端文档处理 · 绝对隐私**：基于 **ONLYOFFICE Web SDK (`web-apps` + `sdkjs`)** 与 **`cryptpad/onlyoffice-x2t-wasm`**，所有文件解析、编辑、公式计算与格式转换 100% 在浏览器本机完成；自建服务器仅做纯静态文件分发。
 - **Microsoft Office × Material 3 Expressive**：
-  - 外层多文档工作台（启动中心 Home Hub、融合标题栏、M3 Split Button、FAB Menu、Backstage 文件面板）基于 `@material/material-color-utilities` 随 **Word 蓝 / Excel 绿 / PPT 暖橙** 动态生成明暗 Tonal 色板；
-  - 内层保留 Microsoft Office 完整 Ribbon 骨架，并通过自定义 Theme JSON + 同源 CSS Skin 注入升级为胶囊激活态与柔和圆角层次。
+  - 外层多文档工作台（工作台、融合标题栏、双模式 AI 助手、快捷键速查、Backstage 设置面板）基于 `@material/material-color-utilities` 随 **Word 蓝 / Excel 绿 / PPT 暖橙** 动态生成明暗 Tonal 色板；
+  - 内层保留 Microsoft Office 完整 Ribbon 骨架，并通过同源 CSS Skin 注入统一为圆润胶囊态与柔和表面层次。
 - **全平台 Chromium 离线 PWA**：
   - **File System Access API**：`Ctrl+S` 原地覆写保存至本机磁盘（Firefox / Safari 自动降级为导出下载）；
   - **PWA `file_handlers` + `launchQueue`**：在 Googlebook / ChromeOS / Windows / macOS 文件管理器中双击 `.docx / .xlsx / .pptx / .csv / .pdf` 直接唤起；
-  - **OPFS + IndexedDB + Service Worker**：彻底断网照常启动、本机草稿崩溃恢复；
+  - **OPFS + IndexedDB + Service Worker**：本机持久化文档库、断网照常启动、草稿崩溃恢复；
   - **Local Font Access API + 度量兼容字体映射**：减少跨平台文档分页漂移。
 
 ## 一键部署到你自己的服务器（推荐）
 
 ### 方式 A：腾讯云国内服务器 GitHub Actions 自动部署（零拉取超时，最省心）
 
-如果你的服务器在国内节点，直接拉取 Docker Hub / GitHub 容易超时。本仓库已内置 [deploy-tencent-cloud.yml](.github/workflows/deploy-tencent-cloud.yml)，可在 GitHub 海外 Runner 自动完成 ONLYOFFICE 9.3 + `x2t-wasm` + 前端 PWA 构建，并增量 `rsync` 到你的腾讯云服务器自动配置 Nginx：
+如果你的服务器在国内节点，直接拉取 Docker Hub / GitHub 容易超时。本仓库已内置 [deploy-tencent-cloud.yml](.github/workflows/deploy-tencent-cloud.yml)，可在 GitHub 海外 Runner 自动完成 ONLYOFFICE 9.3 + `x2t-wasm` + 前端 PWA 构建，并增量同步到你的腾讯云服务器自动配置 Nginx：
 
 👉 查看 3 步配置指南：[deploy/TENCENT_CLOUD_DEPLOY.md](deploy/TENCENT_CLOUD_DEPLOY.md)
 
@@ -28,8 +28,8 @@
 只需一台带 Docker 的轻量服务器（1核1G VPS 即可，无后端文档计算负载）：
 
 ```bash
-git clone https://github.com/huimao28/local-office.git
-cd local-office
+git clone https://github.com/huimao28/huimaodocs.git
+cd huimaodocs
 docker compose up -d --build
 ```
 

@@ -10,7 +10,7 @@
 ## 第一步：在 GitHub 仓库配置 Secrets（2 分钟）
 
 打开你的仓库设置页：
-`https://github.com/huimao28/local-office/settings/secrets/actions`
+`https://github.com/huimao28/huimaodocs/settings/secrets/actions`
 
 点击 **New repository secret**，添加以下变量：
 
@@ -38,7 +38,7 @@
 
 ## 第三步：一键触发部署
 
-1. 打开 `https://github.com/huimao28/local-office/actions`。
+1. 打开 `https://github.com/huimao28/huimaodocs/actions`。
 2. 在左侧选择 **Deploy to Tencent Cloud** → 点击右上角 **Run workflow** → 点击绿色按钮运行。
 3. 首次运行约 3～5 分钟（需要同步 ONLYOFFICE 9.3 + `x2t-wasm` 静态资产）；看到绿色勾后，直接浏览器访问：
    `http://<你的腾讯云IP>:8080`
