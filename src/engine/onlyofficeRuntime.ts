@@ -110,7 +110,7 @@ export function injectMaterial3SkinIntoIframe(
       }
     }
 
-    const skinHref = '/m3-expressive-onlyoffice-skin.css?v=4';
+    const skinHref = '/m3-expressive-onlyoffice-skin.css?v=5';
     const existing = doc.getElementById('local-office-m3-skin') as HTMLLinkElement | null;
     if (!existing) {
       const link = doc.createElement('link');
@@ -118,7 +118,7 @@ export function injectMaterial3SkinIntoIframe(
       link.rel = 'stylesheet';
       link.href = skinHref;
       doc.head.appendChild(link);
-    } else if (!existing.href.includes('v=4')) {
+    } else if (!existing.href.includes('v=5')) {
       existing.href = skinHref;
     }
   } catch {

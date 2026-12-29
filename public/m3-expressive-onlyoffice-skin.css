@@ -50,8 +50,11 @@ body,
 .toolbar,
 .toolbar .extra,
 .toolbar .box-tabs,
+.toolbar .header,
+.ribbons,
 .ribbons .tabs,
 #toolbar,
+#header,
 .left-menu,
 #left-menu,
 .statusbar,
@@ -63,7 +66,8 @@ body,
 /* Eliminate double seam right under outer TitleBar */
 .toolbar,
 #toolbar,
-.toolbar .extra {
+.toolbar .extra,
+.ribbons {
   border-top: none !important;
 }
 
@@ -89,16 +93,31 @@ body,
   padding-left: 8px !important;
 }
 
-/* 3. Clean Ribbon Tab Pills (zero native rectangular border behind active pill) */
+/* 3. Clean Ribbon Tab Pills (strip native dark-blue/green/orange ul.tabs theme bar & active box) */
+.toolbar .box-tabs,
 .toolbar .box-tabs ul,
 .toolbar .tabs,
+.toolbar .tabs ul,
+.toolbar .tabs-nav,
+.toolbar .header-tabs,
+.toolbar ul:not(.dropdown-menu),
 .ribbons .tabs,
 .ribbons .tabs ul,
-ul.tabs {
+.ribbons .box-tabs,
+.ribbons .tabs-nav,
+.ribbons ul:not(.dropdown-menu),
+ul.tabs,
+section.tabs,
+div.tabs {
   display: flex !important;
   align-items: center !important;
   gap: 2px !important;
   height: 100% !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
 }
 
 .toolbar .box-tabs ul li,
