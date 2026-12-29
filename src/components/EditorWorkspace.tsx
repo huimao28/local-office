@@ -63,11 +63,16 @@ function OnlyOfficeRealHost({
   tabRef.current = tab;
 
   const [status, setStatus] = useState<'converting' | 'ready' | 'error'>('converting');
-  const [stageText, setStageText] = useState<string>('正在加载 ONLYOFFICE 9.3 接口...');
+  const [stageText, setStageText] = useState<string>('正在准备文档...');
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [retryCount, setRetryCount] = useState(0);
-  const { showToast, markTabDirty, persistConvertedBytes, registerLiveSaveTrigger } =
-    useWorkspaceStore();
+  const {
+    showToast,
+    markTabDirty,
+    persistConvertedBytes,
+    registerLiveSaveTrigger,
+    registerLiveExportPdfTrigger,
+  } = useWorkspaceStore();
 
   useEffect(() => {
     let disposed = false;
@@ -81,7 +86,7 @@ function OnlyOfficeRealHost({
       try {
         setStatus('converting');
         setErrorMsg('');
-        setStageText('正在加载 ONLYOFFICE 9.3 接口脚本...');
+        setStageText('正在初始化编辑器...');
         await loadOnlyOfficeApiScript();
         if (disposed) return;
 
@@ -91,10 +96,10 @@ function OnlyOfficeRealHost({
             : createBlankOfficeBuffer(currentTab.type as EditableDocType);
 
         if (!initialBuffer) {
-          throw new Error('缺少初始文档数据，请打开本地文件或新建 Word/Excel/PowerPoint');
+          throw new Error('缺少初始文档数据，请打开本地文件或新建文档');
         }
 
-        setStageText(`正在使用本机 x2t-wasm 解析 ${currentTab.title}...`);
+        setStageText(`正在打开 ${currentTab.title}...`);
 
         server = new LocalDocumentServer({
           docKey,
@@ -125,7 +130,7 @@ function OnlyOfficeRealHost({
         hostRef.current.innerHTML = `<div id="${containerId}" style="width:100%;height:100%;"></div>`;
 
         const docType = mapToOnlyOfficeDocType(currentTab.type as EditableDocType);
-        setStageText('正在启动 ONLYOFFICE 9.3 本地编辑器...');
+        setStageText('正在载入工作区...');
 
         editorInstance = new window.DocsAPI.DocEditor(containerId, {
           documentType: docType,
@@ -184,11 +189,9 @@ function OnlyOfficeRealHost({
                 });
 
                 injectMaterial3SkinIntoIframe(iframe, themeMode, currentTab.type as EditableDocType);
-
-                // Let ONLYOFFICE's native iframe UI/progress take over once connected
                 setStatus('ready');
 
-                // Wire Ctrl+S / TitleBar Save directly into ONLYOFFICE serialization -> x2t-wasm -> Disk
+                // Wire Ctrl+S / TitleBar Save directly into local conversion -> Disk & Library
                 registerLiveSaveTrigger((forceSaveAs: boolean) => {
                   const asc = win.Asc;
                   const fmtKey = { word: 'DOCX', cell: 'XLSX', slide: 'PPTX', pdf: 'PDF' }[docType];
@@ -204,6 +207,18 @@ function OnlyOfficeRealHost({
                   asc.editor.asc_DownloadAs(new asc.asc_CDownloadOptions(fileTypeCode));
                   return true;
                 });
+
+                // Wire one-click PDF export trigger
+                registerLiveExportPdfTrigger(() => {
+                  const asc = win.Asc;
+                  const pdfCode = asc?.c_oAscFileType?.PDF ?? 513;
+                  if (!asc?.editor?.asc_DownloadAs || !asc.asc_CDownloadOptions) {
+                    return false;
+                  }
+                  forceSaveAsRef.current = true;
+                  asc.editor.asc_DownloadAs(new asc.asc_CDownloadOptions(pdfCode));
+                  return true;
+                });
               }
             },
             onDocumentReady: () => {
@@ -216,7 +231,7 @@ function OnlyOfficeRealHost({
               if (!disposed) {
                 const desc =
                   e?.data?.errorDescription ||
-                  (e?.data?.errorCode ? `ONLYOFFICE 错误码 ${e.data.errorCode}` : '编辑器初始化异常');
+                  (e?.data?.errorCode ? `编辑器错误码 ${e.data.errorCode}` : '编辑器初始化异常');
                 setStatus('error');
                 setErrorMsg(desc);
               }
@@ -227,7 +242,7 @@ function OnlyOfficeRealHost({
         if (!disposed) {
           setStatus('error');
           setErrorMsg(err instanceof Error ? err.message : String(err));
-          showToast('ONLYOFFICE 本地引擎启动遇到问题');
+          showToast('编辑器启动遇到问题');
         }
       }
     }
@@ -236,6 +251,7 @@ function OnlyOfficeRealHost({
     return () => {
       disposed = true;
       registerLiveSaveTrigger(null);
+      registerLiveExportPdfTrigger(null);
       editorInstance?.destroyEditor?.();
       server?.destroy();
     };
@@ -247,12 +263,13 @@ function OnlyOfficeRealHost({
     markTabDirty,
     persistConvertedBytes,
     registerLiveSaveTrigger,
+    registerLiveExportPdfTrigger,
   ]);
 
   return (
     <div
       className="relative flex w-full flex-col overflow-hidden"
-      style={{ height: 'calc(100dvh - 50px)' }}
+      style={{ height: 'calc(100dvh - 48px)' }}
     >
       {status === 'converting' && (
         <div
@@ -260,16 +277,13 @@ function OnlyOfficeRealHost({
           style={{ backgroundColor: 'var(--md-surface)' }}
         >
           <div
-            className="h-10 w-10 animate-spin rounded-full border-4 border-t-transparent"
+            className="h-9 w-9 animate-spin rounded-full border-[3.5px] border-t-transparent"
             style={{
               borderColor: 'var(--md-primary-container)',
               borderTopColor: 'var(--md-primary)',
             }}
           />
           <p className="text-sm font-semibold">{stageText}</p>
-          <p className="text-xs opacity-65">
-            首次加载需下载本机离线引擎（约 15–30 秒），之后由浏览器缓存秒开
-          </p>
         </div>
       )}
       {status === 'error' && (
@@ -277,7 +291,7 @@ function OnlyOfficeRealHost({
           className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 p-8 text-center"
           style={{ backgroundColor: 'var(--md-surface)' }}
         >
-          <p className="text-base font-bold text-red-600">ONLYOFFICE 本地运行时加载失败</p>
+          <p className="text-base font-bold text-red-600">文档打开失败</p>
           <p className="max-w-md text-sm opacity-80">{errorMsg}</p>
           <button
             onClick={() => setRetryCount((n) => n + 1)}
@@ -287,7 +301,7 @@ function OnlyOfficeRealHost({
               color: 'var(--md-on-primary)',
             }}
           >
-            重新加载编辑器
+            重新加载
           </button>
         </div>
       )}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Download, HardDrive, Printer, RefreshCw, Save, Type } from 'lucide-react';
+import { ArrowLeft, Download, FileDown, HardDrive, Printer, RefreshCw, Save, Type } from 'lucide-react';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { getStorageQuotaSummary, requestPersistentStorage } from '@/services/storage';
 import { METRIC_COMPATIBLE_FONT_MAP } from '@/services/localFonts';
@@ -15,6 +15,7 @@ export function BackstageModal() {
     openBackstage,
     closeBackstage,
     saveActiveDocument,
+    exportActiveDocumentAsPdf,
     refreshLocalFonts,
     showToast,
   } = useWorkspaceStore();
@@ -29,6 +30,7 @@ export function BackstageModal() {
   if (!backstageOpen) return null;
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
+  const hasActiveDoc = Boolean(activeTab && activeTab.type !== 'home');
 
   return (
     <div
@@ -61,8 +63,8 @@ export function BackstageModal() {
             [
               ['info', '文档信息'],
               ['export', '保存与导出'],
-              ['offline', '离线引擎与存储'],
-              ['fonts', '本机字体映射'],
+              ['offline', '存储与引擎'],
+              ['fonts', '本机字体'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -88,41 +90,57 @@ export function BackstageModal() {
             <>
               <h2 className="text-xl font-extrabold">文档信息</h2>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <StatCard label="当前文档" value={activeTab?.title ?? '未选择文档'} />
+                <StatCard label="当前文档" value={hasActiveDoc ? activeTab!.title : '未打开文档'} />
                 <StatCard
-                  label="磁盘句柄状态"
-                  value={activeTab?.fileHandle ? '已绑定（支持 Ctrl+S 原地覆写）' : '浏览器临时会话'}
+                  label="存储位置"
+                  value={
+                    !hasActiveDoc
+                      ? '本机工作台'
+                      : activeTab?.fileHandle
+                        ? '本机磁盘（支持 Ctrl+S 原地覆盖）'
+                        : '本机浏览器文档库'
+                  }
                 />
-                <StatCard label="本地隐私模式" value="100% 本地运行 · 零服务器上传" highlight />
+                <StatCard label="隐私保障" value="全程本机离线处理 · 零文档上传" highlight />
                 <StatCard
-                  label="格式转换内核"
-                  value={runtimeStatus.x2tReady ? 'x2t-wasm 已就绪' : '待部署 runtime 资产'}
+                  label="本地引擎"
+                  value={
+                    runtimeStatus.onlyofficeReady && runtimeStatus.x2tReady
+                      ? '完整编辑与转换引擎已就绪'
+                      : '轻量兼容模式'
+                  }
+                  highlight={runtimeStatus.onlyofficeReady && runtimeStatus.x2tReady}
                 />
               </div>
-              <div className="flex flex-wrap gap-2.5 pt-1">
-                <button
-                  onClick={() => {
-                    void saveActiveDocument(false);
-                    closeBackstage();
-                  }}
-                  className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full px-5 text-xs font-bold"
-                  style={{ backgroundColor: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
-                >
-                  <Save className="h-4 w-4" />
-                  立即原地保存 (Ctrl+S)
-                </button>
-                <button
-                  onClick={() => window.print()}
-                  className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full px-5 text-xs font-bold"
-                  style={{
-                    backgroundColor: 'var(--md-secondary-container)',
-                    color: 'var(--md-on-secondary-container)',
-                  }}
-                >
-                  <Printer className="h-4 w-4" />
-                  原生打印 / PDF
-                </button>
-              </div>
+              {hasActiveDoc && (
+                <div className="flex flex-wrap gap-2.5 pt-1">
+                  <button
+                    onClick={() => {
+                      void saveActiveDocument(false);
+                      closeBackstage();
+                    }}
+                    className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full px-5 text-xs font-bold"
+                    style={{ backgroundColor: 'var(--md-primary)', color: 'var(--md-on-primary)' }}
+                  >
+                    <Save className="h-4 w-4" />
+                    保存 (Ctrl+S)
+                  </button>
+                  <button
+                    onClick={() => {
+                      exportActiveDocumentAsPdf();
+                      closeBackstage();
+                    }}
+                    className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full px-5 text-xs font-bold"
+                    style={{
+                      backgroundColor: 'var(--md-secondary-container)',
+                      color: 'var(--md-on-secondary-container)',
+                    }}
+                  >
+                    <FileDown className="h-4 w-4" />
+                    导出为 PDF
+                  </button>
+                </div>
+              )}
             </>
           )}
 
@@ -130,35 +148,52 @@ export function BackstageModal() {
             <>
               <h2 className="text-xl font-extrabold">保存与本地导出</h2>
               <p className="text-sm" style={{ color: 'var(--md-on-surface-variant)' }}>
-                所有文件保存与格式转换均在浏览器端完成，支持原地覆写原文件或另存新副本。
+                所有文档保存与格式转换均在本机完成，支持原地保存、另存副本或导出矢量 PDF。
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <button
+                  disabled={!hasActiveDoc}
                   onClick={() => {
                     void saveActiveDocument(true);
                     closeBackstage();
                   }}
-                  className="flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left"
+                  className="flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left disabled:cursor-not-allowed disabled:opacity-50"
                   style={{ borderColor: 'var(--md-outline-variant)' }}
                 >
                   <Download className="h-5 w-5" style={{ color: 'var(--md-primary)' }} />
                   <div>
-                    <strong className="block text-sm">另存为本地文件</strong>
+                    <strong className="block text-sm">另存为原格式</strong>
                     <span className="text-xs opacity-70">.docx / .xlsx / .pptx</span>
                   </div>
                 </button>
                 <button
+                  disabled={!hasActiveDoc}
                   onClick={() => {
-                    window.print();
+                    exportActiveDocumentAsPdf();
                     closeBackstage();
                   }}
-                  className="flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left"
+                  className="flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left disabled:cursor-not-allowed disabled:opacity-50"
+                  style={{ borderColor: 'var(--md-outline-variant)' }}
+                >
+                  <FileDown className="h-5 w-5" style={{ color: 'var(--md-primary)' }} />
+                  <div>
+                    <strong className="block text-sm">导出为 PDF</strong>
+                    <span className="text-xs opacity-70">本地矢量转换 · 离线可用</span>
+                  </div>
+                </button>
+                <button
+                  disabled={!hasActiveDoc}
+                  onClick={() => {
+                    closeBackstage();
+                    window.print();
+                  }}
+                  className="flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left disabled:cursor-not-allowed disabled:opacity-50"
                   style={{ borderColor: 'var(--md-outline-variant)' }}
                 >
                   <Printer className="h-5 w-5" style={{ color: 'var(--md-primary)' }} />
                   <div>
-                    <strong className="block text-sm">打印 / 导出 PDF</strong>
-                    <span className="text-xs opacity-70">矢量清晰度 · 离线可用</span>
+                    <strong className="block text-sm">系统打印</strong>
+                    <span className="text-xs opacity-70">调用本机打印机</span>
                   </div>
                 </button>
               </div>

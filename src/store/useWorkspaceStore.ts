@@ -10,7 +10,7 @@ import type {
 import { applyMaterial3ExpressiveTheme, type ThemeMode } from '@/theme/m3Theme';
 import {
   detectDocType,
-  pickLocalOfficeFile,
+  pickLocalOfficeFiles,
   readFromFileHandle,
   saveLocalOfficeFile,
   type PickedLocalFile,
@@ -18,9 +18,15 @@ import {
 import {
   listOpfsDrafts,
   listRecentFiles,
+  loadDocumentBlob,
+  loadSavedThemeMode,
+  patchRecentFile,
   readDraftFromOpfs,
   removeDraftFromOpfs,
+  removeRecentFile,
+  saveDocumentBlob,
   saveDraftToOpfs,
+  saveThemeMode,
   upsertRecentFile,
   type OpfsDraftMeta,
 } from '@/services/storage';
@@ -37,41 +43,8 @@ const HOME_TAB: OpenDocumentTab = {
   dirty: false,
 };
 
-const DEMO_TABS: OpenDocumentTab[] = [
-  HOME_TAB,
-  {
-    id: 'demo-word',
-    type: 'word',
-    title: 'HuimaoDocs_架构方案.docx',
-    extension: 'docx',
-    closable: true,
-    dirty: false,
-    fileSize: 28400,
-    lastModified: Date.now() - 120_000,
-  },
-  {
-    id: 'demo-excel',
-    type: 'excel',
-    title: '2026_Q4_研发预算.xlsx',
-    extension: 'xlsx',
-    closable: true,
-    dirty: false,
-    fileSize: 19200,
-    lastModified: Date.now() - 900_000,
-  },
-  {
-    id: 'demo-ppt',
-    type: 'ppt',
-    title: 'Googlebook_本地办公路演.pptx',
-    extension: 'pptx',
-    closable: true,
-    dirty: false,
-    fileSize: 156000,
-    lastModified: Date.now() - 86_400_000,
-  },
-];
-
 type LiveSaveTrigger = (forceSaveAs: boolean) => boolean;
+type LiveExportPdfTrigger = () => boolean;
 
 interface WorkspaceState {
   themeMode: ThemeMode;
@@ -82,25 +55,32 @@ interface WorkspaceState {
   backstageOpen: boolean;
   backstageSection: 'info' | 'export' | 'offline' | 'fonts';
   aiDrawerOpen: boolean;
+  shortcutsOpen: boolean;
   toastMessage: string | null;
   runtimeStatus: RuntimeAssetsStatus;
   localFonts: LocalFontSummary;
   liveSaveTrigger: LiveSaveTrigger | null;
+  liveExportPdfTrigger: LiveExportPdfTrigger | null;
 
   bootstrap: () => Promise<void>;
   setThemeMode: (mode: ThemeMode) => void;
   toggleThemeMode: () => void;
   switchTab: (id: string) => void;
   closeTab: (id: string) => void;
-  createBlankDocument: (type: EditableDocType) => void;
-  createFromTemplate: (templateId: string) => void;
-  openLocalFileViaPicker: () => Promise<void>;
+  createBlankDocument: (type: EditableDocType) => Promise<void>;
+  createFromTemplate: (templateId: string) => Promise<void>;
+  openLocalFileViaPicker: (options?: { pdfOnly?: boolean }) => Promise<void>;
   openPickedFile: (picked: PickedLocalFile) => Promise<void>;
   openRecentFile: (entry: RecentLocalFile) => Promise<void>;
+  renameDocument: (id: string, nextTitle: string) => Promise<void>;
+  togglePinDocument: (id: string) => Promise<void>;
+  duplicateDocument: (id: string) => Promise<void>;
+  deleteRecentDocument: (id: string) => Promise<void>;
   recoverOpfsDraft: (draft: OpfsDraftMeta) => Promise<void>;
   discardOpfsDraft: (draftKey: string) => Promise<void>;
   markTabDirty: (id: string, dirty: boolean, latestBuffer?: ArrayBuffer) => Promise<void>;
   registerLiveSaveTrigger: (trigger: LiveSaveTrigger | null) => void;
+  registerLiveExportPdfTrigger: (trigger: LiveExportPdfTrigger | null) => void;
   persistConvertedBytes: (
     tabId: string,
     bytes: ArrayBuffer,
@@ -108,10 +88,13 @@ interface WorkspaceState {
     forceSaveAs?: boolean,
   ) => Promise<void>;
   saveActiveDocument: (forceSaveAs?: boolean) => Promise<void>;
+  exportActiveDocumentAsPdf: () => void;
   openBackstage: (section?: 'info' | 'export' | 'offline' | 'fonts') => void;
   closeBackstage: () => void;
   toggleAiDrawer: () => void;
   closeAiDrawer: () => void;
+  toggleShortcutsModal: () => void;
+  closeShortcutsModal: () => void;
   refreshLocalFonts: () => Promise<void>;
   showToast: (message: string) => void;
 }
@@ -124,18 +107,23 @@ function syncTheme(tabs: OpenDocumentTab[], activeTabId: string, mode: ThemeMode
   applyMaterial3ExpressiveTheme(app, mode);
 }
 
+function normalizeTitleWithExtension(rawTitle: string, fallbackExt: string): string {
+  const cleaned = rawTitle.trim().replace(/[\\/:*?"<>|]/g, '_');
+  if (!cleaned) return `未命名文档.${fallbackExt}`;
+  if (cleaned.includes('.')) return cleaned;
+  return `${cleaned}.${fallbackExt}`;
+}
+
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
-  themeMode:
-    typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
-      ? 'dark'
-      : 'light',
+  themeMode: loadSavedThemeMode(),
   activeTabId: 'home',
-  tabs: DEMO_TABS,
+  tabs: [HOME_TAB],
   recentFiles: [],
   opfsDrafts: [],
   backstageOpen: false,
   backstageSection: 'info',
   aiDrawerOpen: false,
+  shortcutsOpen: false,
   toastMessage: null,
   runtimeStatus: {
     checked: false,
@@ -151,6 +139,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     sampleFamilies: [],
   },
   liveSaveTrigger: null,
+  liveExportPdfTrigger: null,
 
   bootstrap: async () => {
     const { tabs, activeTabId, themeMode } = get();
@@ -166,6 +155,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   setThemeMode: (mode) => {
     const { tabs, activeTabId } = get();
+    saveThemeMode(mode);
     set({ themeMode: mode });
     syncTheme(tabs, activeTabId, mode);
   },
@@ -193,72 +183,113 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     syncTheme(nextTabs, nextActive, themeMode);
   },
 
-  createBlankDocument: (type) => {
-    const extMap: Record<EditableDocType, { ext: string; label: string }> = {
-      word: { ext: 'docx', label: '新建文档' },
-      excel: { ext: 'xlsx', label: '新建工作簿' },
-      ppt: { ext: 'pptx', label: '新建演示文稿' },
-      pdf: { ext: 'pdf', label: '新建 PDF' },
+  createBlankDocument: async (type) => {
+    if (type === 'pdf') {
+      await get().openLocalFileViaPicker({ pdfOnly: true });
+      return;
+    }
+
+    const extMap: Record<Exclude<EditableDocType, 'pdf'>, { ext: string; label: string }> = {
+      word: { ext: 'docx', label: '未命名文档' },
+      excel: { ext: 'xlsx', label: '未命名工作簿' },
+      ppt: { ext: 'pptx', label: '未命名演示文稿' },
     };
     const meta = extMap[type];
-    const id = `${type}-${Date.now()}`;
+    const now = Date.now();
+    const id = `doc-${type}-${now}-${Math.random().toString(36).slice(2, 5)}`;
     const blankBuffer = createBlankOfficeBuffer(type);
+    const title = `${meta.label}.${meta.ext}`;
+
     const newTab: OpenDocumentTab = {
       id,
       type,
-      title: `${meta.label}.${meta.ext}`,
+      title,
       extension: meta.ext,
       closable: true,
-      dirty: true,
+      dirty: false,
       fileSize: blankBuffer?.byteLength ?? 0,
-      lastModified: Date.now(),
+      lastModified: now,
       buffer: blankBuffer,
       draftKey: id,
     };
     const nextTabs = [...get().tabs, newTab];
     set({ tabs: nextTabs, activeTabId: id });
     syncTheme(nextTabs, id, get().themeMode);
-    get().showToast(`已创建标准本地 ${newTab.title}`);
+
+    if (blankBuffer) {
+      await saveDocumentBlob(id, blankBuffer);
+    }
+    await upsertRecentFile({
+      id,
+      name: title,
+      type,
+      extension: meta.ext,
+      size: blankBuffer?.byteLength ?? 0,
+      lastOpened: now,
+      updatedAt: now,
+      hasLocalCopy: Boolean(blankBuffer),
+      unsaved: false,
+    });
+    set({ recentFiles: await listRecentFiles() });
   },
 
-  createFromTemplate: (templateId) => {
+  createFromTemplate: async (templateId) => {
     const template = OFFICE_TEMPLATES.find((t) => t.id === templateId);
     if (!template) return;
     const buffer = createTemplateBuffer(template.id);
     if (!buffer) return;
 
-    const id = `tpl-${template.id}-${Date.now()}`;
+    const now = Date.now();
+    const id = `doc-${template.id}-${now}-${Math.random().toString(36).slice(2, 5)}`;
     const newTab: OpenDocumentTab = {
       id,
       type: template.type,
       title: template.fileName,
       extension: template.extension,
       closable: true,
-      dirty: true,
+      dirty: false,
       fileSize: buffer.byteLength,
-      lastModified: Date.now(),
+      lastModified: now,
       buffer,
       draftKey: id,
     };
     const nextTabs = [...get().tabs, newTab];
     set({ tabs: nextTabs, activeTabId: id });
     syncTheme(nextTabs, id, get().themeMode);
-    get().showToast(`已从本地模板生成 ${template.fileName}`);
+
+    await saveDocumentBlob(id, buffer);
+    await upsertRecentFile({
+      id,
+      name: template.fileName,
+      type: template.type,
+      extension: template.extension,
+      size: buffer.byteLength,
+      lastOpened: now,
+      updatedAt: now,
+      hasLocalCopy: true,
+      unsaved: false,
+    });
+    set({ recentFiles: await listRecentFiles() });
   },
 
-  openLocalFileViaPicker: async () => {
+  openLocalFileViaPicker: async (options) => {
     try {
-      const picked = await pickLocalOfficeFile();
-      if (!picked) return;
-      await get().openPickedFile(picked);
+      const pickedList = await pickLocalOfficeFiles({
+        multiple: !options?.pdfOnly,
+        pdfOnly: options?.pdfOnly,
+      });
+      for (const picked of pickedList) {
+        await get().openPickedFile(picked);
+      }
     } catch (err) {
-      get().showToast(`打开本地文件失败：${err instanceof Error ? err.message : String(err)}`);
+      get().showToast(`打开文件失败：${err instanceof Error ? err.message : String(err)}`);
     }
   },
 
   openPickedFile: async (picked) => {
     const { type, extension } = detectDocType(picked.name);
-    const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const now = Date.now();
+    const id = `local-${now}-${Math.random().toString(36).slice(2, 6)}`;
     const tab: OpenDocumentTab = {
       id,
       type,
@@ -277,46 +308,153 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ tabs: nextTabs, activeTabId: id });
     syncTheme(nextTabs, id, get().themeMode);
 
+    await saveDocumentBlob(id, picked.buffer);
     await upsertRecentFile({
       id,
       name: picked.name,
       type,
       extension,
       size: picked.size,
-      lastOpened: Date.now(),
+      lastOpened: now,
+      updatedAt: picked.lastModified || now,
+      hasLocalCopy: true,
       unsaved: false,
       fileHandle: picked.fileHandle,
     });
-    const recentFiles = await listRecentFiles();
-    set({ recentFiles });
-    get().showToast(`已在本地载入 ${picked.name}（数据零上传）`);
+    set({ recentFiles: await listRecentFiles() });
   },
 
   openRecentFile: async (entry) => {
-    if (!entry.fileHandle) {
-      const existing = get().tabs.find((t) => t.title === entry.name);
-      if (existing) {
-        get().switchTab(existing.id);
-        return;
-      }
-      get().showToast('该历史记录缺少磁盘句柄，请重新选择本地文件');
+    const existingTab = get().tabs.find((t) => t.id === entry.id);
+    if (existingTab) {
+      get().switchTab(existingTab.id);
       return;
     }
-    try {
-      const picked = await readFromFileHandle(entry.fileHandle);
-      await get().openPickedFile(picked);
-    } catch (err) {
-      get().showToast(`无法读取文件：${err instanceof Error ? err.message : String(err)}`);
+
+    let buffer: ArrayBuffer | null = null;
+    let fileHandle = entry.fileHandle;
+    let size = entry.size;
+    let lastModified = entry.updatedAt ?? entry.lastOpened;
+    let name = entry.name;
+
+    if (entry.fileHandle) {
+      try {
+        const picked = await readFromFileHandle(entry.fileHandle);
+        buffer = picked.buffer;
+        size = picked.size;
+        lastModified = picked.lastModified;
+        name = picked.name;
+      } catch {
+        // Fallback seamlessly to local IndexedDB copy if disk permission was declined or file moved
+        buffer = await loadDocumentBlob(entry.id);
+        fileHandle = undefined;
+      }
+    } else {
+      buffer = await loadDocumentBlob(entry.id);
     }
+
+    if (!buffer) {
+      get().showToast('未找到该文档的本地副本，请从磁盘重新打开');
+      return;
+    }
+
+    const now = Date.now();
+    const tab: OpenDocumentTab = {
+      id: entry.id,
+      type: entry.type,
+      title: name,
+      extension: entry.extension,
+      closable: true,
+      dirty: Boolean(entry.unsaved),
+      fileSize: size,
+      lastModified,
+      fileHandle,
+      buffer,
+      draftKey: entry.id,
+    };
+
+    const nextTabs = [...get().tabs, tab];
+    set({ tabs: nextTabs, activeTabId: entry.id });
+    syncTheme(nextTabs, entry.id, get().themeMode);
+
+    await patchRecentFile(entry.id, { lastOpened: now, size, name });
+    set({ recentFiles: await listRecentFiles() });
+  },
+
+  renameDocument: async (id, nextTitle) => {
+    const openTab = get().tabs.find((t) => t.id === id);
+    const recentEntry = get().recentFiles.find((r) => r.id === id);
+    const fallbackExt = openTab?.extension || recentEntry?.extension || 'docx';
+    const normalized = normalizeTitleWithExtension(nextTitle, fallbackExt);
+
+    if (openTab) {
+      set({
+        tabs: get().tabs.map((t) => (t.id === id ? { ...t, title: normalized } : t)),
+      });
+    }
+    await patchRecentFile(id, { name: normalized, updatedAt: Date.now() });
+    set({ recentFiles: await listRecentFiles() });
+    get().showToast(`已重命名为 ${normalized}`);
+  },
+
+  togglePinDocument: async (id) => {
+    const entry = get().recentFiles.find((r) => r.id === id);
+    if (!entry) return;
+    const nextPinned = !entry.pinned;
+    await patchRecentFile(id, { pinned: nextPinned });
+    set({ recentFiles: await listRecentFiles() });
+    get().showToast(nextPinned ? '已置顶文档' : '已取消置顶');
+  },
+
+  duplicateDocument: async (id) => {
+    const entry = get().recentFiles.find((r) => r.id === id);
+    if (!entry) return;
+    const openTab = get().tabs.find((t) => t.id === id);
+    const sourceBuffer = openTab?.buffer ?? (await loadDocumentBlob(id));
+    if (!sourceBuffer) {
+      get().showToast('未找到文档本地副本，无法创建副本');
+      return;
+    }
+
+    const now = Date.now();
+    const copyId = `doc-copy-${now}-${Math.random().toString(36).slice(2, 5)}`;
+    const baseName = entry.name.replace(/\.[^.]+$/, '');
+    const copyName = `${baseName}（副本）.${entry.extension}`;
+
+    await saveDocumentBlob(copyId, sourceBuffer);
+    await upsertRecentFile({
+      id: copyId,
+      name: copyName,
+      type: entry.type,
+      extension: entry.extension,
+      size: sourceBuffer.byteLength,
+      lastOpened: now,
+      updatedAt: now,
+      pinned: false,
+      hasLocalCopy: true,
+      unsaved: false,
+    });
+    set({ recentFiles: await listRecentFiles() });
+    get().showToast(`已创建副本 ${copyName}`);
+  },
+
+  deleteRecentDocument: async (id) => {
+    if (get().tabs.some((t) => t.id === id)) {
+      get().closeTab(id);
+    }
+    await removeRecentFile(id);
+    await removeDraftFromOpfs(id);
+    const [recentFiles, opfsDrafts] = await Promise.all([listRecentFiles(), listOpfsDrafts()]);
+    set({ recentFiles, opfsDrafts });
+    get().showToast('已从本机文档库移除');
   },
 
   recoverOpfsDraft: async (draft) => {
     const buffer = await readDraftFromOpfs(draft.draftKey);
     if (!buffer) {
       await removeDraftFromOpfs(draft.draftKey);
-      const opfsDrafts = await listOpfsDrafts();
-      set({ opfsDrafts });
-      get().showToast('该草稿的 OPFS 本地数据已失效，已自动清理');
+      set({ opfsDrafts: await listOpfsDrafts() });
+      get().showToast('该草稿的本地缓存已失效，已自动清理');
       return;
     }
 
@@ -338,35 +476,42 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const nextTabs = [...get().tabs, newTab];
     set({ tabs: nextTabs, activeTabId: id });
     syncTheme(nextTabs, id, get().themeMode);
-    get().showToast(`已从本机 OPFS 恢复草稿：${draft.title}`);
+    get().showToast(`已恢复草稿：${draft.title}`);
   },
 
   discardOpfsDraft: async (draftKey) => {
     await removeDraftFromOpfs(draftKey);
-    const opfsDrafts = await listOpfsDrafts();
-    set({ opfsDrafts });
-    get().showToast('已清除该条本地 OPFS 草稿');
+    set({ opfsDrafts: await listOpfsDrafts() });
+    get().showToast('已清除该条本地草稿');
   },
 
   markTabDirty: async (id, dirty, latestBuffer) => {
+    const now = Date.now();
     const tabs = get().tabs.map((t) =>
       t.id === id
-        ? { ...t, dirty, buffer: latestBuffer ?? t.buffer, lastModified: Date.now() }
+        ? { ...t, dirty, buffer: latestBuffer ?? t.buffer, lastModified: now }
         : t,
     );
     set({ tabs });
     const target = tabs.find((t) => t.id === id);
     if (dirty && target?.draftKey && latestBuffer) {
+      await saveDocumentBlob(id, latestBuffer);
       await saveDraftToOpfs(target.draftKey, latestBuffer, {
         title: target.title,
         extension: target.extension || 'docx',
       });
-      const opfsDrafts = await listOpfsDrafts();
-      set({ opfsDrafts });
+      await patchRecentFile(id, {
+        unsaved: true,
+        updatedAt: now,
+        size: latestBuffer.byteLength,
+      });
+      const [recentFiles, opfsDrafts] = await Promise.all([listRecentFiles(), listOpfsDrafts()]);
+      set({ recentFiles, opfsDrafts });
     }
   },
 
   registerLiveSaveTrigger: (trigger) => set({ liveSaveTrigger: trigger }),
+  registerLiveExportPdfTrigger: (trigger) => set({ liveExportPdfTrigger: trigger }),
 
   persistConvertedBytes: async (tabId, bytes, extension, forceSaveAs = false) => {
     const tab = get().tabs.find((t) => t.id === tabId);
@@ -374,41 +519,62 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     const baseName = tab.title.replace(/\.[^.]+$/, '');
     const suggestedName = `${baseName}.${extension}`;
+    const isPdfExport = extension.toLowerCase() === 'pdf' && tab.type !== 'pdf';
 
     const result = await saveLocalOfficeFile({
       suggestedName,
       data: bytes,
-      fileHandle: tab.fileHandle,
-      forceSaveAs,
+      fileHandle: isPdfExport ? undefined : tab.fileHandle,
+      forceSaveAs: isPdfExport ? true : forceSaveAs,
     });
 
-    const updatedTabs = get().tabs.map((t) =>
-      t.id === tab.id
-        ? {
-            ...t,
-            dirty: false,
-            buffer: bytes,
-            fileSize: bytes.byteLength,
-            fileHandle: result.savedHandle ?? t.fileHandle,
-            title: result.savedHandle?.name ?? suggestedName,
-            lastModified: Date.now(),
-          }
-        : t,
-    );
-    set({ tabs: updatedTabs });
+    const now = Date.now();
+    if (!isPdfExport) {
+      const nextTitle = result.savedHandle?.name ?? suggestedName;
+      const updatedTabs = get().tabs.map((t) =>
+        t.id === tab.id
+          ? {
+              ...t,
+              dirty: false,
+              buffer: bytes,
+              fileSize: bytes.byteLength,
+              fileHandle: result.savedHandle ?? t.fileHandle,
+              title: nextTitle,
+              lastModified: now,
+            }
+          : t,
+      );
+      set({ tabs: updatedTabs });
 
-    if (tab.draftKey) {
-      await removeDraftFromOpfs(tab.draftKey);
-      const opfsDrafts = await listOpfsDrafts();
-      set({ opfsDrafts });
+      await saveDocumentBlob(tab.id, bytes);
+      await upsertRecentFile({
+        id: tab.id,
+        name: nextTitle,
+        type: tab.type,
+        extension: extension || tab.extension || 'docx',
+        size: bytes.byteLength,
+        lastOpened: now,
+        updatedAt: now,
+        hasLocalCopy: true,
+        unsaved: false,
+        fileHandle: result.savedHandle ?? tab.fileHandle,
+        pinned: get().recentFiles.find((r) => r.id === tab.id)?.pinned ?? false,
+      });
+
+      if (tab.draftKey) {
+        await removeDraftFromOpfs(tab.draftKey);
+      }
+      const [recentFiles, opfsDrafts] = await Promise.all([listRecentFiles(), listOpfsDrafts()]);
+      set({ recentFiles, opfsDrafts });
     }
 
-    const methodLabel =
-      result.method === 'in-place'
-        ? '已原地覆写保存到本地磁盘'
+    const methodLabel = isPdfExport
+      ? '已导出为 PDF'
+      : result.method === 'in-place'
+        ? '已保存到本地文件'
         : result.method === 'save-as'
-          ? '已另存到本地磁盘'
-          : '已导出保存到本地';
+          ? '已另存为本地文件'
+          : '已保存并下载到本地';
     get().showToast(`✓ ${result.savedHandle?.name ?? suggestedName} ${methodLabel}`);
   },
 
@@ -417,7 +583,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const tab = tabs.find((t) => t.id === activeTabId);
     if (!tab || tab.type === 'home') return;
 
-    // If ONLYOFFICE live editor is mounted, trigger its internal serialization -> x2t-wasm -> persistConvertedBytes
     if (liveSaveTrigger && liveSaveTrigger(forceSaveAs)) {
       return;
     }
@@ -435,10 +600,24 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
   },
 
+  exportActiveDocumentAsPdf: () => {
+    const { tabs, activeTabId, liveExportPdfTrigger } = get();
+    const tab = tabs.find((t) => t.id === activeTabId);
+    if (!tab || tab.type === 'home') return;
+
+    if (liveExportPdfTrigger && liveExportPdfTrigger()) {
+      get().showToast('正在本地生成 PDF...');
+      return;
+    }
+    window.print();
+  },
+
   openBackstage: (section = 'info') => set({ backstageOpen: true, backstageSection: section }),
   closeBackstage: () => set({ backstageOpen: false }),
   toggleAiDrawer: () => set((s) => ({ aiDrawerOpen: !s.aiDrawerOpen })),
   closeAiDrawer: () => set({ aiDrawerOpen: false }),
+  toggleShortcutsModal: () => set((s) => ({ shortcutsOpen: !s.shortcutsOpen })),
+  closeShortcutsModal: () => set({ shortcutsOpen: false }),
 
   refreshLocalFonts: async () => {
     const summary = await inspectLocalFonts();
@@ -446,7 +625,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (summary.permissionGranted) {
       get().showToast(`已读取本机 ${summary.familyCount} 套系统字体`);
     } else if (!summary.supported) {
-      get().showToast('当前浏览器不支持 Local Font Access API，将使用内置度量兼容字体');
+      get().showToast('当前环境暂未开放本机字体 API，已自动启用兼容字体映射');
     }
   },
 

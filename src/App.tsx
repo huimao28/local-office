@@ -5,12 +5,20 @@ import { EditorWorkspace } from '@/components/EditorWorkspace';
 import { BackstageModal } from '@/components/BackstageModal';
 import { DragDropOverlay } from '@/components/DragDropOverlay';
 import { OfflineAiDrawer } from '@/components/OfflineAiDrawer';
+import { ShortcutsModal } from '@/components/ShortcutsModal';
 import { ToastHost } from '@/components/ToastHost';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { registerPwaFileLaunchConsumer } from '@/services/fileSystem';
 
 export function App() {
-  const { tabs, activeTabId, bootstrap, openPickedFile, saveActiveDocument } = useWorkspaceStore();
+  const {
+    tabs,
+    activeTabId,
+    bootstrap,
+    openPickedFile,
+    saveActiveDocument,
+    toggleShortcutsModal,
+  } = useWorkspaceStore();
 
   useEffect(() => {
     void bootstrap();
@@ -19,17 +27,20 @@ export function App() {
     });
   }, [bootstrap, openPickedFile]);
 
-  // Global Ctrl+S / Cmd+S local overwrite save shortcut
+  // Global keyboard shortcuts: Ctrl+S (save), Ctrl+Shift+S (save as), Ctrl+/ (shortcuts)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void saveActiveDocument(e.shiftKey);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+        e.preventDefault();
+        toggleShortcutsModal();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [saveActiveDocument]);
+  }, [saveActiveDocument, toggleShortcutsModal]);
 
   // Warn before closing tab/window if any local document has uncommitted edits
   useEffect(() => {
@@ -54,6 +65,7 @@ export function App() {
       <DragDropOverlay />
       <BackstageModal />
       <OfflineAiDrawer />
+      <ShortcutsModal />
       <ToastHost />
     </div>
   );

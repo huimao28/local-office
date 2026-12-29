@@ -25,6 +25,9 @@ export interface RecentLocalFile {
   extension: string;
   size: number;
   lastOpened: number;
+  updatedAt?: number;
+  pinned?: boolean;
+  hasLocalCopy?: boolean;
   unsaved?: boolean;
   fileHandle?: FileSystemFileHandle;
 }

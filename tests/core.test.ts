@@ -340,3 +340,13 @@ describe('BYOK OpenAI-compatible AI client (wechat-notify-evo parity)', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('Workspace store production defaults', () => {
+  it('starts cleanly on Home without hardcoded fake demo tabs', async () => {
+    const { useWorkspaceStore } = await import('../src/store/useWorkspaceStore');
+    const state = useWorkspaceStore.getState();
+    expect(state.tabs).toHaveLength(1);
+    expect(state.tabs[0].id).toBe('home');
+    expect(state.activeTabId).toBe('home');
+  });
+});

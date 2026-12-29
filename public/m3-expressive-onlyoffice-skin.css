@@ -1,8 +1,7 @@
 /* ============================================================================
- * Huimao Docs — Material 3 Expressive Skin for ONLYOFFICE 9.3 Web Apps
- * Unifies surface colors with the outer M3 TitleBar, hides duplicate
- * ONLYOFFICE branding, refines Ribbon tab pill alignment, and softens
- * comboboxes, buttons, dividers, and menus without breaking Ribbon layout.
+ * Huimao Docs — Full Material 3 Expressive Skin for ONLYOFFICE 9.3 Web Apps
+ * Seamlessly merges the outer TitleBar with the Ribbon, sidebars, statusbar,
+ * Excel formula bar, dialogs, and scrollbars into a unified native Office feel.
  * ============================================================================ */
 
 :root[data-m3-app="word"] {
@@ -26,7 +25,7 @@
   --m3-on-accent-soft: var(--md-on-primary-container, #410002);
 }
 
-/* 1. Hide redundant ONLYOFFICE logo inside compact header (outer TitleBar already brands Huimao Docs) */
+/* 1. Hide redundant ONLYOFFICE logo inside compact header */
 .box-logo,
 #header-logo,
 .header-logo,
@@ -40,7 +39,7 @@
   padding: 0 !important;
 }
 
-/* 2. Harmonize ONLYOFFICE header & Ribbon surface ladder with outer M3 TitleBar */
+/* 2. Seamless M3 Surface Ladder across Workspace, Ribbon, Sidebars & Statusbar */
 body,
 .main-panel,
 #viewport,
@@ -52,24 +51,45 @@ body,
 .toolbar .extra,
 .toolbar .box-tabs,
 .ribbons .tabs,
-#toolbar {
+#toolbar,
+.left-menu,
+#left-menu,
+.statusbar,
+#statusbar {
   background-color: var(--md-surface-container) !important;
-  border-color: color-mix(in srgb, var(--md-outline-variant) 55%, transparent) !important;
+  border-color: color-mix(in srgb, var(--md-outline-variant) 45%, transparent) !important;
+}
+
+/* Eliminate double seam right under outer TitleBar */
+.toolbar,
+#toolbar,
+.toolbar .extra {
+  border-top: none !important;
 }
 
 .toolbar .box-tools,
 .ribbons .ribbons-body,
 .toolbar-panel,
-.statusbar {
+.right-menu,
+#right-menu,
+.panel-right,
+.left-panel,
+#left-panel,
+.box-panels,
+.formula-bar,
+#formula-bar,
+#box-formula-bar,
+.sheet-tabs,
+#sheet-tabs {
   background-color: var(--md-surface-container-low) !important;
-  border-color: color-mix(in srgb, var(--md-outline-variant) 55%, transparent) !important;
+  border-color: color-mix(in srgb, var(--md-outline-variant) 45%, transparent) !important;
 }
 
 .toolbar .box-tabs {
   padding-left: 8px !important;
 }
 
-/* 3. Clean, properly aligned Ribbon Tab Pills (strip native li.active rectangular frame completely) */
+/* 3. Clean Ribbon Tab Pills (zero native rectangular border behind active pill) */
 .toolbar .box-tabs ul,
 .toolbar .tabs,
 .ribbons .tabs,
@@ -93,7 +113,7 @@ ul.tabs > li.active {
   display: flex !important;
   align-items: center !important;
   height: 100% !important;
-  border: none !important;
+  border: 0 !important;
   border-color: transparent !important;
   outline: none !important;
   background: transparent !important;
@@ -117,7 +137,7 @@ ul.tabs > li::after,
 .ribbons .tabs li a::after {
   display: none !important;
   content: none !important;
-  border: none !important;
+  border: 0 !important;
   background: transparent !important;
 }
 
@@ -134,7 +154,7 @@ ul.tabs > li > a {
   padding: 0 11px !important;
   margin: 0 !important;
   border-radius: 9999px !important;
-  border: none !important;
+  border: 0 !important;
   outline: none !important;
   box-shadow: none !important;
   background: transparent !important;
@@ -163,20 +183,21 @@ ul.tabs > li.active > a {
   background-color: var(--m3-accent-soft) !important;
   color: var(--m3-on-accent-soft) !important;
   border-radius: 10px !important;
-  border: none !important;
+  border: 0 !important;
   font-weight: 700 !important;
   box-shadow: none !important;
 }
 
-/* 4. Soft Tonal Comboboxes (Font family / Font size) & Ribbon Buttons */
+/* 4. Soft Tonal Comboboxes, Formula Bar Inputs & Ribbon Buttons */
 .combobox,
 .combo-box,
 .toolbar .input-group,
 .ribbons .input-group,
-.input-group-nr {
+.input-group-nr,
+.formula-bar .input-group {
   border-radius: 8px !important;
   background-color: var(--md-surface-container-high) !important;
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 70%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent) !important;
   overflow: hidden !important;
 }
 
@@ -191,7 +212,9 @@ ul.tabs > li.active > a {
 
 .ribbons .btn,
 .toolbar .btn,
-.btn-toolbar-default {
+.btn-toolbar-default,
+.left-menu .btn,
+.right-menu .btn {
   border-radius: 8px !important;
   transition:
     transform 180ms cubic-bezier(0.34, 1.48, 0.64, 1),
@@ -200,13 +223,17 @@ ul.tabs > li.active > a {
 
 .ribbons .btn:hover,
 .toolbar .btn:hover,
-.btn-toolbar-default:hover {
+.btn-toolbar-default:hover,
+.left-menu .btn:hover,
+.right-menu .btn:hover {
   background-color: color-mix(in srgb, var(--md-on-surface) 9%, transparent) !important;
 }
 
 .ribbons .btn.active,
 .toolbar .btn.active,
-.btn-toolbar-default.active {
+.btn-toolbar-default.active,
+.left-menu .btn.active,
+.right-menu .btn.active {
   background-color: color-mix(in srgb, var(--m3-accent-soft) 75%, transparent) !important;
 }
 
@@ -233,9 +260,27 @@ ul.tabs > li.active > a {
   margin: 2px 6px !important;
 }
 
-/* 6. Soften harsh vertical dividers */
+/* 6. Soften harsh dividers & style scrollbars */
 .ribbons .separator,
 .toolbar .separator,
 .separator.short {
-  opacity: 0.28 !important;
+  opacity: 0.25 !important;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--md-on-surface-variant) 30%, transparent);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--md-on-surface-variant) 50%, transparent);
 }

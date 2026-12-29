@@ -40,44 +40,63 @@ export interface PickedLocalFile {
 }
 
 /**
- * Opens a local file using Chromium's File System Access API when available,
- * falling back cleanly to <input type="file"> on Firefox/Safari.
+ * Opens one or more local Office/PDF files using Chromium's File System Access API
+ * when available, falling back cleanly to <input type="file" multiple>.
  */
-export async function pickLocalOfficeFile(): Promise<PickedLocalFile | null> {
+export async function pickLocalOfficeFiles(options?: {
+  multiple?: boolean;
+  pdfOnly?: boolean;
+}): Promise<PickedLocalFile[]> {
+  const multiple = options?.multiple ?? true;
+  const pdfOnly = options?.pdfOnly ?? false;
+  const pickerTypes = pdfOnly
+    ? [{ description: 'PDF 文档 (.pdf)', accept: { 'application/pdf': ['.pdf'] } }]
+    : OFFICE_PICKER_TYPES;
+
   if (window.showOpenFilePicker) {
     try {
       const handles = await window.showOpenFilePicker({
-        multiple: false,
-        types: OFFICE_PICKER_TYPES,
+        multiple,
+        types: pickerTypes,
       });
-      const handle = handles[0];
-      if (!handle) return null;
-      return await readFromFileHandle(handle);
+      const results: PickedLocalFile[] = [];
+      for (const handle of handles) {
+        results.push(await readFromFileHandle(handle));
+      }
+      return results;
     } catch (err) {
-      if ((err as DOMException)?.name === 'AbortError') return null;
+      if ((err as DOMException)?.name === 'AbortError') return [];
       throw err;
     }
   }
 
-  return await new Promise<PickedLocalFile | null>((resolve) => {
+  return await new Promise<PickedLocalFile[]>((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.docx,.doc,.odt,.xlsx,.xls,.csv,.ods,.pptx,.ppt,.odp,.pdf';
+    input.multiple = multiple;
+    input.accept = pdfOnly
+      ? '.pdf'
+      : '.docx,.doc,.odt,.xlsx,.xls,.csv,.ods,.pptx,.ppt,.odp,.pdf';
     input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) {
-        resolve(null);
-        return;
+      const files = Array.from(input.files ?? []);
+      const results: PickedLocalFile[] = [];
+      for (const file of files) {
+        results.push({
+          name: file.name,
+          size: file.size,
+          lastModified: file.lastModified,
+          buffer: await file.arrayBuffer(),
+        });
       }
-      resolve({
-        name: file.name,
-        size: file.size,
-        lastModified: file.lastModified,
-        buffer: await file.arrayBuffer(),
-      });
+      resolve(results);
     };
     input.click();
   });
+}
+
+export async function pickLocalOfficeFile(): Promise<PickedLocalFile | null> {
+  const list = await pickLocalOfficeFiles({ multiple: false });
+  return list[0] ?? null;
 }
 
 export async function readFromFileHandle(handle: FileSystemFileHandle): Promise<PickedLocalFile> {
